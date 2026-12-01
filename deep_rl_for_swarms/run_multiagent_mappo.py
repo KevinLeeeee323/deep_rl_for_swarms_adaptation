@@ -12,9 +12,12 @@ import numpy as np
 def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64, epochs=5,
           eval_interval=50_000, eval_episodes=20, eval_seed=10_000,
           test=True, test_seed=30_000, test_scenarios=None, test_episodes=200,
-          checkpoint_interval=50_000, resume=None, test_workers=None, capture_bonus=None):
+          checkpoint_interval=50_000, resume=None, test_workers=None, capture_bonus=None,
+          learning_rate=3e-4, learning_rate_schedule='constant', min_learning_rate=0.0):
     from deep_rl_for_swarms.mappo_eval_pool import evaluation_workers
     from deep_rl_for_swarms.mappo_tools import reward_settings
+    from deep_rl_for_swarms.mappo_schedules import validate_learning_rate
+    validate_learning_rate(learning_rate, learning_rate_schedule, min_learning_rate)
     test_workers = evaluation_workers(test_workers)
     reward = reward_settings(resume['config'] if resume is not None else None, capture_bonus)
     import tensorflow as tf
@@ -54,15 +57,23 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
         algorithm_settings.update(rollout_steps=rollout_steps, minibatch_steps=minibatch_steps,
                                   epochs=epochs, eval_interval=eval_interval,
                                   eval_episodes=eval_episodes, eval_seed=eval_seed,
-                                  checkpoint_interval=checkpoint_interval)
+                                  checkpoint_interval=checkpoint_interval,
+                                  learning_rate=learning_rate, learning_rate_schedule=learning_rate_schedule,
+                                  min_learning_rate=min_learning_rate)
         if resume is not None:
             algorithm_settings.update(resume['training'])
+        planned_updates = (num_timesteps + rollout_steps - 1) // rollout_steps
         config = {
             'algorithm': 'MAPPO', 'environment': 'PursuitEvasionEnv',
             'started_at': datetime.datetime.now().astimezone().isoformat(),
             'run_directory': os.path.abspath(log_dir),
             'num_timesteps': num_timesteps, 'seed': seed,
             'environment_settings': env_settings, 'training': algorithm_settings, 'reward': reward,
+            'learning_rate_schedule_runtime': {
+                'progress_basis': 'rollout_update_index / max(planned_updates - 1, 1)',
+                'planned_updates': planned_updates, 'within_update': 'constant across all epochs and minibatches',
+                'resume_policy': 'restart over new budget from configured learning_rate; Adam state is restored',
+                'periodic_restarts': False},
             'environment_runtime': {'timestep_limit': env.timestep_limit,
                                     'capture_radius': env.capture_radius,
                                     'world_dt': env.world.dt, 'action_repeat': env.world.action_repeat,
@@ -148,11 +159,20 @@ def main():
                         help='Post-training CPU evaluation processes (default: up to 8); 1 runs serially.')
     parser.add_argument('--capture-bonus', type=float, default=0.0,
                         help='Shared bonus on true capture; 0 keeps legacy rewards, 1 adds a terminal +1.')
+    parser.add_argument('--learning-rate', type=float, default=3e-4)
+    parser.add_argument('--learning-rate-schedule', choices=['constant', 'cosine'], default='constant',
+                        help='Cosine decays from --learning-rate to --min-learning-rate over this run.')
+    parser.add_argument('--min-learning-rate', type=float, default=0.0)
     parser.add_argument('--checkpoint-interval', type=int, default=50_000,
                         help='Keep checkpoints every N new training steps and at the final step.')
     parser.add_argument('--log-dir', default='runs/',
                         help='Parent directory for timestamped training runs (default: runs/).')
     args = parser.parse_args()
+    from deep_rl_for_swarms.mappo_schedules import validate_learning_rate
+    try:
+        validate_learning_rate(args.learning_rate, args.learning_rate_schedule, args.min_learning_rate)
+    except ValueError as error:
+        parser.error(str(error))
     if args.test_workers is not None and args.test_workers < 1:
         parser.error('--test-workers must be positive')
     if not np.isfinite(args.capture_bonus) or args.capture_bonus < 0:

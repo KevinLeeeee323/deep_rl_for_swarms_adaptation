@@ -156,7 +156,7 @@ def rank_models(rows):
 
 
 def write_ranked_csv(path, rows, alias_snapshot=None):
-    """Export aliases from this report's snapshot, never from a live manifest."""
+    """Export report aliases and metrics; keep checkpoint paths internal."""
     rows = rank_models(rows)
     if not rows:
         raise ValueError('No evaluated checkpoints to write.')
@@ -176,11 +176,12 @@ def write_ranked_csv(path, rows, alias_snapshot=None):
         with tempfile.NamedTemporaryFile(mode='w', newline='', encoding='utf-8-sig',
                                          dir=str(path.parent), delete=False) as output:
             temporary = output.name
-            fields = ['rank', 'step', 'aliases', 'checkpoint'] + [key for key in rows[0]
+            fields = ['rank', 'step', 'aliases'] + [key for key in rows[0]
                                                        if key not in ('rank', 'step', 'aliases', 'checkpoint')]
             writer = csv.DictWriter(output, fieldnames=fields)
             writer.writeheader()
-            writer.writerows(rows)
+            writer.writerows({key: value for key, value in row.items() if key != 'checkpoint'}
+                             for row in rows)
         os.replace(temporary, str(path))
     finally:
         if temporary is not None and os.path.exists(temporary):

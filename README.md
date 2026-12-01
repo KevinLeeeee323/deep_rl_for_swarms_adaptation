@@ -75,6 +75,12 @@ and bearing. A centralized critic receives all pursuer poses and velocities,
 the evader position, and episode progress. The actor is updated
 with clipped PPO and generalized advantage estimation.
 
+Each rollout is reused for `--epochs` passes: with 2048 environment steps,
+64-step minibatches and 5 epochs, each sample is used five times in 160 optimizer
+updates. The next rollout replaces the old batch. This is PPO's short-term data
+reuse, not a persistent DQN-style replay buffer. Old log probabilities and GAE
+targets stay fixed across the passes over that rollout.
+
 MAPPO uses a single process and a single-threaded TensorFlow session.
 `--num-timesteps` counts environment steps, with all agents acting at each
 step. Each update collects up to `--rollout-steps` steps (default 2048).
@@ -185,12 +191,14 @@ Minimum distance includes reset state, while capture is checked after a step:
 an initially overlapping evader that escapes before step 1 can therefore have a
 minimum below the capture radius despite being classified as a failure.
 
-Columns include `rank`, `step`, `aliases`, `checkpoint`, `episodes`, `success_count`,
+Columns include `rank`, `step`, `aliases`, `episodes`, `success_count`,
 `success_rate`, `mean_minimum_distance`, `mean_final_distance`,
 `mean_minimum_distance_failure` (only uncaptured scenarios; blank if none),
 `success_rate_ci95_low/high` (Wilson), `mean_episode_return`, `std_episode_return`,
 `mean_episode_steps`, `mean_capture_steps_success` (blank if no captures),
 and `elapsed_seconds`. Only the three stated metrics participate in ranking.
+Checkpoint paths are retained in `metadata.json` and omitted from the CSV;
+`step` identifies the model directory within the run.
 The interval describes scenario uncertainty for a fixed policy, not variation
 across independently trained policies. CSV is updated after each model;
 `metadata.json` marks the batch as running, complete, failed, or interrupted.
@@ -260,6 +268,40 @@ For a short smoke run:
 训练监控、训练后自动筛选、独立评测和动画导出都使用对应 run 保存的奖励配置。
 新旧奖励下的回报数值不能直接比较；捕获率和距离指标的定义保持一致。
 复用报告时会核对奖励配置，避免混用不同奖励下的回报。
+
+### 余弦学习率和更大的捕获奖金
+
+新训练和 `resume` 都支持：
+
+```text
+--learning-rate-schedule cosine --learning-rate 0.0003 --min-learning-rate 0.00001
+```
+
+学习率采用 `min_lr + 0.5 * (initial_lr - min_lr) * (1 + cos(pi * p))`。
+其中 `K=ceil(本次新增步数/rollout_steps)`，第 `k` 个 rollout 更新使用
+`p=k/(K-1)`；首个更新用初始学习率，最后一个更新用下限。同一 rollout 的所有
+epoch/minibatch 使用同一学习率。若整个预算只有一次更新，则使用初始学习率。
+不会周期性重启，actor 和 critic 共用当前学习率。
+
+默认仍为 `constant`，旧配置没有调度字段时也按恒定学习率处理。续训默认继承
+来源的调度模式和参数，但会按本次新增预算从配置中的初始学习率重新开始调度；
+不会接着旧 run 的余弦进度走。如需从更低学习率开始，显式设置 `--learning-rate`。
+`config.json.training` 保存参数，`learning_rate_schedule_runtime` 说明进度口径，
+`continuation.training_overrides` 记录覆盖。`progress.csv` 新增 `LearningRate`，
+记录该次更新中 Adam 实际使用的学习率。模型权重及 Adam 状态保持可恢复，学习率
+用标量输入控制，不向检查点增加新变量。
+
+捕获奖金已支持任意有限非负数，包括 `--capture-bonus 100`。例如下列参数组合
+可用于后续选择检查点、训练预算后的 `resume` 命令：
+
+```text
+--learning-rate-schedule cosine --learning-rate 0.0003 --min-learning-rate 0.00001 --capture-bonus 100
+```
+
+`100 * 0.99^450` 约为 1.086，但这是从 450 步之前看该奖金的贡献；在捕获附近，
+奖励和 critic 的终止目标仍接近 100。当前 critic 的 MSE 没有价值归一化，不能仅凭
+折扣后的数值认定 100 合适。建议将“余弦 + 奖金 1”和“余弦 + 奖金 100”作为
+同起点、同种子的对照。旧配置、已保存模型以及正在执行的评测不会被改成奖金 100。
 
 旧配置缺少 `checkpoint_interval` 时补为 50000；旧五场景测试配置升级为
 200 场景/种子 30000。新协议的场景数和种子继续继承，可显式覆盖。

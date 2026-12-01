@@ -34,7 +34,7 @@ class CaptureRewardTests(unittest.TestCase):
         return env
 
     def test_bonus_is_shared_and_paid_only_below_strict_capture_threshold(self):
-        for bonus in (0., 1.):
+        for bonus in (0., 1., 100.):
             for distance in (.5, 1., 1.000001, 5.):
                 with self.subTest(bonus=bonus, distance=distance):
                     env = self.make_env(distance, bonus)
@@ -48,14 +48,15 @@ class CaptureRewardTests(unittest.TestCase):
                     self.assertEqual(info['captured'], captured)
 
     def test_timeout_has_no_capture_bonus_but_capture_on_last_step_does(self):
-        for distance in (.5, 5.):
-            env = self.make_env(distance, 1.)
-            env.timestep = env.timestep_limit - 1
-            with patch.object(env.world, 'step'):
-                _, rewards, done, info = env.step(np.zeros((10, 2)))
-            self.assertTrue(done)
-            self.assertEqual(info['captured'], distance < 1)
-            self.assertAlmostEqual(rewards[0], -distance / env.obs_radius + float(distance < 1))
+        for bonus in (1., 100.):
+            for distance in (.5, 5.):
+                env = self.make_env(distance, bonus)
+                env.timestep = env.timestep_limit - 1
+                with patch.object(env.world, 'step'):
+                    _, rewards, done, info = env.step(np.zeros((10, 2)))
+                self.assertTrue(done)
+                self.assertEqual(info['captured'], distance < 1)
+                self.assertAlmostEqual(rewards[0], -distance / env.obs_radius + bonus * float(distance < 1))
 
     def test_arbitrary_positive_reward_cannot_cause_false_capture(self):
         env = self.make_env(5., 1.)

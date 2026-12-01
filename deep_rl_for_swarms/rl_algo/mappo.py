@@ -10,6 +10,7 @@ import tensorflow as tf
 from deep_rl_for_swarms.common import logger
 from deep_rl_for_swarms.common.mappo_evaluation import evaluate_scenarios, make_scenarios, summarize
 from deep_rl_for_swarms.policies.mlp_mean_embedding_policy import MlpPolicy
+from deep_rl_for_swarms.mappo_schedules import learning_rate_for_update, validate_learning_rate
 
 
 def _global_state(env):
@@ -74,7 +75,9 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
           minibatch_steps=64, epochs=5, gamma=0.99, lam=0.98,
           clip=0.2, learning_rate=3e-4, entropy_coef=0.01,
           eval_env=None, eval_interval=50_000, eval_episodes=20, eval_seed=10_000,
-          resume_checkpoint=None, initial_timesteps=0, checkpoint_interval=50_000):
+          resume_checkpoint=None, initial_timesteps=0, checkpoint_interval=50_000,
+          learning_rate_schedule='constant', min_learning_rate=0.0):
+    validate_learning_rate(learning_rate, learning_rate_schedule, min_learning_rate)
     if eval_env is None or eval_env is env:
         raise ValueError('Evaluation requires a separate environment.')
     if eval_interval < 1 or eval_episodes < 1 or checkpoint_interval < 1:
@@ -110,7 +113,9 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
     loss = policy_loss - entropy_coef * entropy + 0.5 * value_loss
     trainable = tf.get_collection(tf.GraphKeys.TRAINABLE_VARIABLES, policy.scope + '/pol/')
     trainable += tf.get_collection(tf.GraphKeys.TRAINABLE_VARIABLES, 'central_critic/')
-    optimizer = tf.train.AdamOptimizer(learning_rate)
+    # A fed scalar adds no checkpoint variables, preserving old Adam/weight IO.
+    learning_rate_input = tf.placeholder(tf.float32, shape=(), name='learning_rate')
+    optimizer = tf.train.AdamOptimizer(learning_rate_input)
     gradients = tf.gradients(loss, trainable)
     gradients, _ = tf.clip_by_global_norm(gradients, 0.5)
     update = optimizer.apply_gradients(zip(gradients, trainable))
@@ -137,7 +142,10 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
                          True, False, best_return, eval_episodes, eval_seed, metrics=baseline)
         logger.log('Restored step {}: baseline evaluation return {}'.format(
             initial_timesteps, best_return))
-    for start in range(0, num_timesteps, rollout_steps):
+    planned_updates = (num_timesteps + rollout_steps - 1) // rollout_steps
+    for update_index, start in enumerate(range(0, num_timesteps, rollout_steps)):
+        current_learning_rate = learning_rate_for_update(
+            learning_rate, learning_rate_schedule, min_learning_rate, update_index, planned_updates)
         count = min(rollout_steps, num_timesteps - start)
         rollout = []
         completed_returns = []
@@ -179,7 +187,7 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
                      actions_input: np.vstack(actions[batch]),
                      old_logp: logp[batch].ravel(),
                      advantages_input: np.repeat(advantages[batch], env.nr_agents),
-                     targets: returns[batch]})
+                     targets: returns[batch], learning_rate_input: current_learning_rate})
                 losses.append((actor_loss, critic_loss, batch_entropy))
         actor_loss, critic_loss, mean_entropy = np.mean(losses, axis=0)
         logger.record_tabular('TimestepsSoFar', initial_timesteps + start + count)
@@ -190,6 +198,7 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
         logger.record_tabular('PolicyLoss', actor_loss)
         logger.record_tabular('ValueLoss', critic_loss)
         logger.record_tabular('Entropy', mean_entropy)
+        logger.record_tabular('LearningRate', current_learning_rate)
         step = start + count
         is_final = step == num_timesteps
         eval_mean_return = np.nan

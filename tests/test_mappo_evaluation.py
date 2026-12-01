@@ -113,13 +113,15 @@ class EvaluationMetricsTests(unittest.TestCase):
             before = (root / 'first.csv').read_bytes()
             with (root / 'first.csv').open(encoding='utf-8-sig', newline='') as source:
                 reader = csv.DictReader(source)
-                self.assertEqual(reader.fieldnames[:4], ['rank', 'step', 'aliases', 'checkpoint'])
+                self.assertEqual(reader.fieldnames[:3], ['rank', 'step', 'aliases'])
+                self.assertNotIn('checkpoint', reader.fieldnames)
                 self.assertEqual([row['aliases'] for row in reader], ['best;selected', 'final', ''])
             snapshot['selected'] = rows[1]['checkpoint']
             second = write_ranked_csv(root / 'second.csv', rows, snapshot)
             self.assertEqual([row['aliases'] for row in second], ['best', 'selected;final', ''])
             self.assertEqual((root / 'first.csv').read_bytes(), before)
             self.assertEqual(first[0]['aliases'], 'best;selected')
+            self.assertEqual(first[0]['checkpoint'], original_rows[0]['checkpoint'])
 
 
 class PipelineTests(unittest.TestCase):
@@ -220,11 +222,11 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue(all(row['mean_minimum_distance_failure'] == '' for row in rows))
             chosen = int(rows[0]['step'])
             self.assertIn('selected', rows[0]['aliases'].split(';'))
-            self.assertEqual(metadata['alias_snapshot']['selected'], rows[0]['checkpoint'])
+            self.assertEqual(metadata['alias_snapshot']['selected'], str((run / str(chosen) / 'model').resolve()))
             manifest = json.loads((run / 'checkpoints.json').read_text())
             for row in rows:
                 expected = ';'.join(name for name in ('best', 'selected', 'final')
-                                    if (run / manifest[name]['path']).resolve() == Path(row['checkpoint']))
+                                    if (run / manifest[name]['path']).resolve() == (run / row['step'] / 'model').resolve())
                 self.assertEqual(row['aliases'], expected)
             single = test_checkpoint(run / str(chosen), test_episodes=2, test_scenarios=str(suite_path), workers=1)
             for key in ('success_count', 'success_rate', 'mean_minimum_distance', 'mean_final_distance'):
