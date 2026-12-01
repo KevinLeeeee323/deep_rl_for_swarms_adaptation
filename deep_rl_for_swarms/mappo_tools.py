@@ -198,7 +198,8 @@ def resume_training(checkpoint, additional_timesteps, model='final', log_dir=Non
     options = {'seed': config['seed'], 'test': True,
                'test_seed': test_config.get('seed', 30_000) if test_config.get('purpose') == 'checkpoint_selection' else 30_000,
                'test_episodes': test_config.get('episodes', 200) if test_config.get('purpose') == 'checkpoint_selection' else 200,
-               'test_scenarios': None, 'test_workers': None, 'capture_bonus': None}
+               'test_scenarios': None, 'test_workers': None, 'capture_bonus': None,
+               'test_interval': test_config.get('checkpoint_interval', 0)}
     for key, value in overrides.items():
         if value is None:
             continue
@@ -219,6 +220,7 @@ def resume_training(checkpoint, additional_timesteps, model='final', log_dir=Non
                            training['min_learning_rate'])
     from deep_rl_for_swarms.mappo_replay import validate_replay
     validate_replay(training['replay_mode'], training['replay_max_batches'], training['replay_max_divergence'])
+    validate_test_interval(options['test_interval'])
     if not 0 < training['clip'] < 1 or not np.isfinite(training['entropy_coef']) or training['entropy_coef'] < 0:
         raise ValueError('clip must be in (0, 1) and entropy_coef must be finite and nonnegative.')
     _validate_seeds(options['seed'], training['eval_seed'], training['eval_episodes'],
@@ -316,6 +318,41 @@ def discover_checkpoints(run_dir):
     return sources
 
 
+def validate_test_interval(interval):
+    if isinstance(interval, bool) or not isinstance(interval, (int, np.integer)) or interval < 0:
+        raise ValueError('test_interval must be a nonnegative integer; 0 evaluates all saved models.')
+
+
+def _select_test_checkpoints(sources, interval):
+    """Pick the first save at/after each run-local boundary, plus both ends.
+
+    Anchor to the new run's origin, not to the previous selected checkpoint, to
+    avoid accumulating rounding drift. Multiple crossed boundaries select a save
+    once. Monitor-best saves may fill boundaries; no weights are deleted/created.
+    """
+    validate_test_interval(interval)
+    sources = sorted(sources, key=lambda source: source['step'])
+    origin = sources[0]['config'].get('continuation', {}).get('source_step', 0)
+    selected = {sources[0]['step'], sources[-1]['step']}
+    if interval == 0:
+        selected.update(source['step'] for source in sources)
+    else:
+        boundary = origin + interval
+        for source in sources:
+            step = source['step']
+            if step >= boundary:
+                selected.add(step)
+                boundary = origin + ((step - origin) // interval + 1) * interval
+    candidates = [source for source in sources if source['step'] in selected]
+    selection = {'mode': 'all_saved' if interval == 0 else 'interval',
+                 'interval': int(interval), 'origin_step': origin,
+                 'rule': 'first saved checkpoint at/after each origin + n * interval; include earliest/latest',
+                 'available_steps': [source['step'] for source in sources],
+                 'selected_steps': [source['step'] for source in candidates],
+                 'skipped_steps': [source['step'] for source in sources if source['step'] not in selected]}
+    return candidates, selection
+
+
 def _reusable_results(report_dir, suite, metadata, sources):
     """Read a snapshot of complete models without modifying the source report."""
     report_dir = Path(report_dir).expanduser().resolve()
@@ -354,7 +391,7 @@ def _reusable_results(report_dir, suite, metadata, sources):
 
 
 def _test_sources(sources, test_seed=None, test_episodes=None, test_scenarios=None, output_dir=None,
-                  select_candidate=False, workers=None, reuse_report=None):
+                  select_candidate=False, workers=None, reuse_report=None, candidate_selection=None):
     from deep_rl_for_swarms.common.mappo_evaluation import (
         CHECKPOINT_ALIASES, RANKING, atomic_json,
         load_scenarios, summarize, write_ranked_csv)
@@ -412,6 +449,8 @@ def _test_sources(sources, test_seed=None, test_episodes=None, test_scenarios=No
                               'tensorflow_threads_per_worker': 1, 'device': 'CPU',
                               'elapsed_seconds_definition': 'model first chunk start to last chunk end; '
                                                             'excludes process startup and initial queue wait'}}
+    if candidate_selection is not None:
+        metadata['candidate_selection'] = candidate_selection
     batch_start = time.perf_counter()
     try:
         for candidate in sources:
@@ -464,11 +503,14 @@ def _test_sources(sources, test_seed=None, test_episodes=None, test_scenarios=No
 
 
 def test_all_checkpoints(run_dir, test_seed=None, test_episodes=None, test_scenarios=None, output_dir=None,
-                         workers=None, reuse_report=None):
+                         workers=None, reuse_report=None, test_interval=0):
     from deep_rl_for_swarms.common.mappo_evaluation import atomic_json
+    validate_test_interval(test_interval)
     sources = discover_checkpoints(run_dir)
+    sources, selection = _select_test_checkpoints(sources, test_interval)
     result = _test_sources(sources, test_seed, test_episodes, test_scenarios, output_dir,
-                           select_candidate=True, workers=workers, reuse_report=reuse_report)
+                           select_candidate=True, workers=workers, reuse_report=reuse_report,
+                           candidate_selection=selection)
     leader = result['rows'][0]
     manifest_path = sources[0]['run_dir'] / 'checkpoints.json'
     manifest = _read_json(manifest_path) if manifest_path.exists() else {}
@@ -510,6 +552,9 @@ def main():
     test = commands.add_parser('test', help='Test a checkpoint into its run/test/<step>/ directory.')
     batch = commands.add_parser('test-all', help='Rank every saved checkpoint on the same 200 scenarios.')
     batch.add_argument('run_dir')
+    batch.add_argument('--test-interval', type=int, default=0,
+                       help='Optional run-local checkpoint spacing; 0 tests ALL saved models (default). '
+                            'Always include earliest/latest; existing reports require a new --output-dir.')
     for command in (resume, test):
         command.add_argument('checkpoint', help='Step directory, model prefix, or run directory.')
         command.add_argument('--model', choices=['best', 'final', 'selected'], default='final',
@@ -532,6 +577,9 @@ def main():
     resume.add_argument('--note', default='', help='Free-text remark saved in config.json.')
     resume.add_argument('--seed', type=int)
     resume.add_argument('--test-workers', type=int, help='Post-training evaluation processes (default: up to 8).')
+    resume.add_argument('--test-interval', type=int,
+                        help='Post-training candidate spacing in NEW training steps; inherited by default, '
+                             '0 tests all models. Always include earliest/latest checkpoints.')
     resume.add_argument('--capture-bonus', type=float,
                         help='Shared terminal capture bonus; inherited by default, 1 enables the new reward, 0 restores legacy.')
     resume.add_argument('--learning-rate-schedule', choices=['constant', 'cosine'],

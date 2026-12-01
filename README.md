@@ -130,6 +130,10 @@ returned by `tf.train.latest_checkpoint(step_dir)` to `Saver.restore`.
 
 By default, training invokes `test-all`: evaluate every physically saved model
 on the same 200 scenarios, each for at most 1024 steps, using policy mean actions.
+`--test-interval N` independently limits the checkpoints evaluated **after training**:
+select the first saved model at or after each N-new-step boundary, plus the earliest
+and latest saved models. Zero (the default) evaluates all saved models. The interval
+does not launch large validation batches during training or change checkpoint saving.
 Use `--no-test` to skip this step without changing monitoring or checkpoint saving.
 Default validation seeds 30,000–30,199 are separate from monitor seeds
 10,000–10,019 and the legacy five demonstration seeds 20,000–20,004.
@@ -304,6 +308,57 @@ epoch/minibatch 使用同一学习率。若整个预算只有一次更新，则�
 奖励和 critic 的终止目标仍接近 100。当前 critic 的 MSE 没有价值归一化，不能仅凭
 折扣后的数值认定 100 合适。建议将“余弦 + 奖金 1”和“余弦 + 奖金 100”作为
 同起点、同种子的对照。旧配置、已保存模型以及正在执行的评测不会被改成奖金 100。
+
+### 从头训练 1024 万步
+
+新训练入口现在支持 `--entropy-coef`，默认保持 `0.01`；本次长训练脚本显式设为
+`0.001`，捕获奖金设为 `1`。它创建全新的 actor、critic 和 Adam，不恢复旧模型。
+在项目根目录运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\train_mappo_long.ps1
+```
+
+脚本使用 10240000 环境步、种子 1、`2048/64/5` 的 rollout/minibatch/epochs、
+`3e-4 → 1e-5` 的全程余弦学习率，关闭历史回放。固定 20 场景每 10 万步监控，
+每 5 万步保留模型，训练后按 20 万步间隔选择候选，用同一组 200 场景、8 个进程复评。
+配置和结果进入新 `runs/` 目录；终端日志同时保存到 `logs/mappo_long_<时间戳>.log`。
+
+三个间隔都可以单独指定，单位是环境交互步，不是“万步”：
+
+| 脚本参数 | Python 命令参数 | 含义 |
+| --- | --- | --- |
+| `-EvalInterval 100000` | `--eval-interval 100000` | 训练中固定小验证集的监控间隔 |
+| `-CheckpointInterval 50000` | `--checkpoint-interval 50000` | 保留模型间隔 |
+| `-TestInterval 200000` | `--test-interval 200000` | 训练后候选模型的步数间隔 |
+
+例如更换种子、调整复评间隔，或只查看命令而不训练：
+
+```powershell
+.\scripts\train_mappo_long.ps1 -Seed 2 -TestInterval 500000
+.\scripts\train_mappo_long.ps1 -DryRun
+```
+
+`-TestInterval 0` 复评全部保存模型，`-NoTest` 跳过训练后的大规模复评。
+`-NumTimesteps`、`-LearningRate`、`-MinLearningRate`、`-EntropyCoef`、
+`-CaptureBonus` 和 `-TestWorkers` 也可以显式覆盖。
+
+独立复评间隔同样适用于 `resume --test-interval N`，默认继承来源配置的
+`test.checkpoint_interval`；旧配置缺少该字段时仍复评全部模型。
+单独调用 `test-all` 默认仍评测全部保存模型，显式传入该参数才会筛选：
+
+```powershell
+.\.venv\python.exe -m deep_rl_for_swarms.mappo_tools test-all runs\<run目录> --test-interval 200000 --workers 8
+```
+
+筛选阈值以本次 run 的起点为基准：从头训练为 0，续训为来源模型步数。阈值落在
+两个检查点之间时选择后一个，始终保留最早和最后一个可用检查点；不额外保存未训练的
+0 步模型。其他模型文件保留，可另用 `test` 或 `test-all --test-interval 0` 评测。
+例如保留了 51200、100352、151552、200704、251904 步的模型，间隔 20 万时选择
+51200、200704 和最终 251904。监控 best 不会自动绕过此筛选规则。
+候选范围记录在报告 `metadata.json.candidate_selection`，包含可用、采用和跳过的步数；
+`selected` 仅代表本次候选范围内的最优模型。已有报告仍受保护，改变范围重评时使用
+`--output-dir` 指定新目录，或通过 `--reuse-report` 将相同场景的完整结果复用到新报告。
 
 ### 实验性近期 rollout 回放
 
