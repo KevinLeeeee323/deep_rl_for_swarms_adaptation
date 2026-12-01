@@ -19,7 +19,8 @@ import numpy as np
 TRAINING_KEYS = ('rollout_steps', 'minibatch_steps', 'epochs', 'gamma', 'lam',
                  'clip', 'learning_rate', 'entropy_coef', 'eval_interval',
                  'eval_episodes', 'eval_seed', 'checkpoint_interval',
-                 'learning_rate_schedule', 'min_learning_rate')
+                 'learning_rate_schedule', 'min_learning_rate',
+                 'replay_mode', 'replay_max_batches', 'replay_max_divergence')
 
 
 @contextmanager
@@ -189,6 +190,9 @@ def resume_training(checkpoint, additional_timesteps, model='final', log_dir=Non
     training.setdefault('checkpoint_interval', 50_000)
     training.setdefault('learning_rate_schedule', 'constant')
     training.setdefault('min_learning_rate', 0.0)
+    training.setdefault('replay_mode', 'none')
+    training.setdefault('replay_max_batches', 2)
+    training.setdefault('replay_max_divergence', 0.1)
     inherited_training = dict(training)
     test_config = config.get('test', {})
     options = {'seed': config['seed'], 'test': True,
@@ -213,6 +217,8 @@ def resume_training(checkpoint, additional_timesteps, model='final', log_dir=Non
     from deep_rl_for_swarms.mappo_schedules import validate_learning_rate
     validate_learning_rate(training['learning_rate'], training['learning_rate_schedule'],
                            training['min_learning_rate'])
+    from deep_rl_for_swarms.mappo_replay import validate_replay
+    validate_replay(training['replay_mode'], training['replay_max_batches'], training['replay_max_divergence'])
     if not 0 < training['clip'] < 1 or not np.isfinite(training['entropy_coef']) or training['entropy_coef'] < 0:
         raise ValueError('clip must be in (0, 1) and entropy_coef must be finite and nonnegative.')
     _validate_seeds(options['seed'], training['eval_seed'], training['eval_episodes'],
@@ -530,6 +536,12 @@ def main():
                         help='Shared terminal capture bonus; inherited by default, 1 enables the new reward, 0 restores legacy.')
     resume.add_argument('--learning-rate-schedule', choices=['constant', 'cosine'],
                         help='Inherited by default; cosine spans this new run budget and restarts from --learning-rate.')
+    resume.add_argument('--replay-mode', choices=['none', 'amber'],
+                        help='Experimental recent-rollout replay; inherited, or none for legacy checkpoints.')
+    resume.add_argument('--replay-max-batches', type=int,
+                        help='Recent rollout capacity INCLUDING current rollout (default: 2, or inherited).')
+    resume.add_argument('--replay-max-divergence', type=float,
+                        help='Maximum mean absolute joint importance-ratio deviation (default: 0.1, or inherited).')
     for name in ('rollout_steps', 'minibatch_steps', 'epochs', 'eval_interval', 'eval_episodes', 'eval_seed', 'checkpoint_interval'):
         resume.add_argument('--' + name.replace('_', '-'), type=int)
     for name in ('learning_rate', 'min_learning_rate', 'entropy_coef', 'gamma', 'lam', 'clip'):

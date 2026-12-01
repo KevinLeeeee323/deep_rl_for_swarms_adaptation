@@ -15,6 +15,7 @@ deep_rl_for_swarms/
   run_multiagent_mappo.py          # MAPPO 训练入口，默认 Pursuit-Evasion
   mappo_tools.py                   # 续训、单模型测试和 test-all 批量筛选
   mappo_eval_pool.py               # CPU 多进程场景评测，进程独享环境与策略会话
+  mappo_replay.py                  # 可选的近期 rollout 回放、策略变化筛选和批次划分
   rl_algo/
     trpo_mpi/                     # 支持 MPI 多进程的 TRPO 算法
     mappo.py                      # MAPPO 训练、集中式 critic 和模型筛选
@@ -78,8 +79,9 @@ with clipped PPO and generalized advantage estimation.
 Each rollout is reused for `--epochs` passes: with 2048 environment steps,
 64-step minibatches and 5 epochs, each sample is used five times in 160 optimizer
 updates. The next rollout replaces the old batch. This is PPO's short-term data
-reuse, not a persistent DQN-style replay buffer. Old log probabilities and GAE
-targets stay fixed across the passes over that rollout.
+reuse. Old log probabilities and GAE targets stay fixed across the passes over
+that rollout. Optional recent-rollout replay is described below; it is disabled
+by default.
 
 MAPPO uses a single process and a single-threaded TensorFlow session.
 `--num-timesteps` counts environment steps, with all agents acting at each
@@ -302,6 +304,75 @@ epoch/minibatch 使用同一学习率。若整个预算只有一次更新，则�
 奖励和 critic 的终止目标仍接近 100。当前 critic 的 MSE 没有价值归一化，不能仅凭
 折扣后的数值认定 100 合适。建议将“余弦 + 奖金 1”和“余弦 + 奖金 100”作为
 同起点、同种子的对照。旧配置、已保存模型以及正在执行的评测不会被改成奖金 100。
+
+### 实验性近期 rollout 回放
+
+新训练和 `resume` 可显式启用回放；默认 `--replay-mode none` 继续使用原 MAPPO。
+实现参考 [AMBER 论文](https://arxiv.org/abs/1710.04423) 的近期批次回放、批次筛选
+和固定优化次数设计，针对本项目的共享 actor / 集中式 critic 做了改造。
+它不是论文的完整复现，也不提供完全的 off-policy 校正或性能提升保证。
+
+```text
+--replay-mode amber --replay-max-batches 2 --replay-max-divergence 0.1
+```
+
+容量 2 **包括当前 rollout**，即至多复用前一批 2048 步，不是 2 个 episode。
+每批保存观测、全局状态、原始采样动作、采样策略的 log probability，以及当时的
+原始 GAE 和 critic 回归目标。历史 log probability 和目标不会被当前网络覆盖。
+每轮更新前，在历史数据上重新计算当前策略 log probability，按如下指标筛选整批：
+
+```text
+mean_time(abs(exp(sum_agents(current_logp - behavior_logp)) - 1)) <= 0.1
+```
+
+这里检查所有追捕者的联合动作概率比；每个 agent 的 log probability 已包含动作
+各维度。超过阈值或出现非有限值的历史批次不参与本轮更新，当前批次始终保留。
+策略优化仍采用原 MAPPO 的逐 agent PPO 比率；联合概率只用于历史批次筛选。
+这类近期筛选不能消除历史状态分布和 GAE 的偏差，应当通过对照实验决定是否采用。
+阈值固定为配置值，没有复现论文中的阈值退火；PPO clip 等原有参数不自动改变。
+
+正常 2048 步 rollout、64 步 minibatch、5 epochs 时：一批有效数据使用 64 步
+minibatch，两批有效数据使用 128 步 minibatch，均为每轮 160 次 Adam 更新。
+有效数据在每个 epoch 内打乱并完整遍历一次；短的最后一个 rollout 也保持其
+原有更新次数，用大小接近的 minibatch 覆盖有效池。全部 agent 按环境步一同采样。
+优势在有效数据池上统一归一化，critic 目标仍为采集时冻结的未归一化目标。
+回放会增加计算量，固定的是更新次数，并不是计算时间。
+
+`progress.csv` 在启用回放时增加以下列：
+
+| 列 | 含义 |
+| --- | --- |
+| `ReplayBufferBatches` | 内存中保留的 rollout 批数，含当前批 |
+| `ReplayActiveBatches` / `ReplayRejectedBatches` | 本轮采用/拒绝的批数 |
+| `ReplayTrainingSteps` | 本轮训练池的环境步数，含历史数据 |
+| `ReplayHistoricalSteps` | 本轮实际复用的历史环境步数 |
+| `ReplayMaxJointRatioDeviation` | 历史批次中最大的联合概率比偏差，含被拒绝批次 |
+| `ReplayMaxActiveJointRatioDeviation` | 被采用批次中最大的偏差 |
+| `OptimizerUpdates` | 本轮实际 Adam 更新次数 |
+
+如果 `ReplayHistoricalSteps` 长期为 0，则回放没有实际生效；先检查策略变化，
+不要只根据“开了 buffer”解释结果。额外回放步数不会计入训练环境交互步数。
+配置和 `continuation.training_overrides` 记录回放参数，`replay_runtime` 记录算法口径。
+续训默认继承来源配置，`--replay-mode none` 可关闭。
+
+旧模型可直接作为起点，actor、critic、Adam 均恢复。缓冲区只存在于本次进程内，
+不会写入检查点，续训从空缓冲区开始；已有模型和历史日志没有可供恢复的 rollout。
+这也确保不混用旧奖励函数下采集的数据。监控和训练后验证数据从不进入缓冲区。
+
+建议先在同一起点、种子、奖金和学习率方案下，只比较 `none` 与 `amber`，
+追加相同的 10 万步；奖金 1 与 100 的比较可另做一组，不要把效果混在一起解释。
+例如以下 PowerShell 命令运行两组，其他参数保持一致，训练后默认复评所有检查点：
+
+```powershell
+$ckpt = "runs\20261125_175110_073807_500000steps\1202816"
+$common = @("--additional-timesteps", "100000", "--seed", "1", "--entropy-coef", "0.001",
+            "--capture-bonus", "1", "--learning-rate-schedule", "cosine",
+            "--learning-rate", "0.0003", "--min-learning-rate", "0.00001", "--test-workers", "8")
+.\.venv\python.exe -m deep_rl_for_swarms.mappo_tools resume $ckpt @common --replay-mode none --note "余弦学习率，奖金1，无回放对照"
+.\.venv\python.exe -m deep_rl_for_swarms.mappo_tools resume $ckpt @common --replay-mode amber --replay-max-batches 2 --replay-max-divergence 0.1 --note "余弦学习率，奖金1，近期回放实验"
+```
+
+### 续训配置与测试输出
 
 旧配置缺少 `checkpoint_interval` 时补为 50000；旧五场景测试配置升级为
 200 场景/种子 30000。新协议的场景数和种子继续继承，可显式覆盖。

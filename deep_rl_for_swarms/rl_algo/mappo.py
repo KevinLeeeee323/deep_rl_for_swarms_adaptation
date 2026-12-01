@@ -11,6 +11,8 @@ from deep_rl_for_swarms.common import logger
 from deep_rl_for_swarms.common.mappo_evaluation import evaluate_scenarios, make_scenarios, summarize
 from deep_rl_for_swarms.policies.mlp_mean_embedding_policy import MlpPolicy
 from deep_rl_for_swarms.mappo_schedules import learning_rate_for_update, validate_learning_rate
+from deep_rl_for_swarms.mappo_replay import (
+    RecentRolloutReplay, RolloutBatch, replay_minibatches, validate_replay)
 
 
 def _global_state(env):
@@ -76,8 +78,10 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
           clip=0.2, learning_rate=3e-4, entropy_coef=0.01,
           eval_env=None, eval_interval=50_000, eval_episodes=20, eval_seed=10_000,
           resume_checkpoint=None, initial_timesteps=0, checkpoint_interval=50_000,
-          learning_rate_schedule='constant', min_learning_rate=0.0):
+          learning_rate_schedule='constant', min_learning_rate=0.0,
+          replay_mode='none', replay_max_batches=2, replay_max_divergence=0.1):
     validate_learning_rate(learning_rate, learning_rate_schedule, min_learning_rate)
+    validate_replay(replay_mode, replay_max_batches, replay_max_divergence)
     if eval_env is None or eval_env is env:
         raise ValueError('Evaluation requires a separate environment.')
     if eval_interval < 1 or eval_episodes < 1 or checkpoint_interval < 1:
@@ -104,7 +108,8 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
     sample = policy.pd.sample()
     action_mode = policy.pd.mode()
     sample_logp = -policy.pd.neglogp(sample)
-    ratio = tf.exp(-policy.pd.neglogp(actions_input) - old_logp)
+    action_logp = -policy.pd.neglogp(actions_input)
+    ratio = tf.exp(action_logp - old_logp)
     clipped_ratio = tf.clip_by_value(ratio, 1.0 - clip, 1.0 + clip)
     policy_loss = -tf.reduce_mean(tf.minimum(ratio * advantages_input,
                                              clipped_ratio * advantages_input))
@@ -124,6 +129,22 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
     if resume_checkpoint is not None:
         # Restore the centralized critic and Adam slots as well as the actor.
         saver.restore(session, resume_checkpoint)
+
+    # Replay is intentionally not part of checkpoints: each continuation collects
+    # fresh data under its own reward/settings, never mixing prior reward regimes.
+    replay = (RecentRolloutReplay(replay_max_batches, replay_max_divergence)
+              if replay_mode == 'amber' else None)
+
+    def replay_log_probability(batch_obs, batch_actions):
+        # Bound the temporary actor feed, independent of replay capacity.
+        pieces = []
+        for offset in range(0, len(batch_obs), minibatch_steps):
+            stop = offset + minibatch_steps
+            probabilities = session.run(action_logp, {
+                obs_input: np.vstack(batch_obs[offset:stop]),
+                actions_input: np.vstack(batch_actions[offset:stop])})
+            pieces.append(probabilities.reshape(-1, env.nr_agents))
+        return np.concatenate(pieces)
 
     episode_return = 0.0
     episode_length = 0
@@ -174,12 +195,17 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
             values, {state_input: [_global_state(env)]})[0]
         advantages = _advantages(rewards, old_values, dones, bootstrap, gamma, lam)
         returns = advantages + old_values
+        replay_metrics = None
+        if replay is not None:
+            replay.add(RolloutBatch(obs, states, actions, logp, advantages, returns))
+            pooled, replay_metrics = replay.select(replay_log_probability)
+            obs, states, actions, logp, advantages, returns = (
+                pooled.observations, pooled.states, pooled.actions, pooled.log_probs,
+                pooled.advantages, pooled.returns)
         advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
         losses = []
         for _ in range(epochs):
-            order = np.random.permutation(count)
-            for offset in range(0, count, minibatch_steps):
-                batch = order[offset:offset + minibatch_steps]
+            for batch in replay_minibatches(len(returns), count, minibatch_steps):
                 _, actor_loss, critic_loss, batch_entropy = session.run(
                     [update, policy_loss, value_loss, entropy],
                     {obs_input: np.vstack(obs[batch]),
@@ -199,6 +225,10 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
         logger.record_tabular('ValueLoss', critic_loss)
         logger.record_tabular('Entropy', mean_entropy)
         logger.record_tabular('LearningRate', current_learning_rate)
+        if replay_metrics is not None:
+            for column, value in replay_metrics.items():
+                logger.record_tabular(column, value)
+            logger.record_tabular('OptimizerUpdates', len(losses))
         step = start + count
         is_final = step == num_timesteps
         eval_mean_return = np.nan

@@ -13,11 +13,14 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
           eval_interval=50_000, eval_episodes=20, eval_seed=10_000,
           test=True, test_seed=30_000, test_scenarios=None, test_episodes=200,
           checkpoint_interval=50_000, resume=None, test_workers=None, capture_bonus=None,
-          learning_rate=3e-4, learning_rate_schedule='constant', min_learning_rate=0.0):
+          learning_rate=3e-4, learning_rate_schedule='constant', min_learning_rate=0.0,
+          replay_mode='none', replay_max_batches=2, replay_max_divergence=0.1):
     from deep_rl_for_swarms.mappo_eval_pool import evaluation_workers
     from deep_rl_for_swarms.mappo_tools import reward_settings
     from deep_rl_for_swarms.mappo_schedules import validate_learning_rate
+    from deep_rl_for_swarms.mappo_replay import validate_replay
     validate_learning_rate(learning_rate, learning_rate_schedule, min_learning_rate)
+    validate_replay(replay_mode, replay_max_batches, replay_max_divergence)
     test_workers = evaluation_workers(test_workers)
     reward = reward_settings(resume['config'] if resume is not None else None, capture_bonus)
     import tensorflow as tf
@@ -59,7 +62,9 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
                                   eval_episodes=eval_episodes, eval_seed=eval_seed,
                                   checkpoint_interval=checkpoint_interval,
                                   learning_rate=learning_rate, learning_rate_schedule=learning_rate_schedule,
-                                  min_learning_rate=min_learning_rate)
+                                  min_learning_rate=min_learning_rate,
+                                  replay_mode=replay_mode, replay_max_batches=replay_max_batches,
+                                  replay_max_divergence=replay_max_divergence)
         if resume is not None:
             algorithm_settings.update(resume['training'])
         planned_updates = (num_timesteps + rollout_steps - 1) // rollout_steps
@@ -69,6 +74,18 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
             'run_directory': os.path.abspath(log_dir),
             'num_timesteps': num_timesteps, 'seed': seed,
             'environment_settings': env_settings, 'training': algorithm_settings, 'reward': reward,
+            'replay_runtime': {
+                'experimental': algorithm_settings['replay_mode'] == 'amber',
+                'method': 'AMBER-inspired recent-rollout replay for the existing MAPPO loss',
+                'reference': 'https://arxiv.org/abs/1710.04423',
+                'capacity_includes_current_rollout': True,
+                'batch_filter': 'mean(abs(exp(sum_agents(current_logp - behavior_logp)) - 1))',
+                'screening_time': 'before each rollout update; always retain current rollout',
+                'targets': 'raw GAE and critic returns frozen at collection; normalize advantages over active pool',
+                'minibatches': 'grow with active data; keep current-only optimizer update count',
+                'resume_policy': 'empty in-memory buffer; collect new data with this run reward',
+                'buffer_checkpointed': False,
+                'limitations': 'recency filtering does not fully correct off-policy state distributions or stale GAE'},
             'learning_rate_schedule_runtime': {
                 'progress_basis': 'rollout_update_index / max(planned_updates - 1, 1)',
                 'planned_updates': planned_updates, 'within_update': 'constant across all epochs and minibatches',
@@ -163,14 +180,22 @@ def main():
     parser.add_argument('--learning-rate-schedule', choices=['constant', 'cosine'], default='constant',
                         help='Cosine decays from --learning-rate to --min-learning-rate over this run.')
     parser.add_argument('--min-learning-rate', type=float, default=0.0)
+    parser.add_argument('--replay-mode', choices=['none', 'amber'], default='none',
+                        help='Experimental recent-rollout replay; default none keeps standard MAPPO.')
+    parser.add_argument('--replay-max-batches', type=int, default=2,
+                        help='Recent rollout capacity INCLUDING current rollout (default: 2).')
+    parser.add_argument('--replay-max-divergence', type=float, default=0.1,
+                        help='Maximum mean absolute joint importance-ratio deviation for old data (default: 0.1).')
     parser.add_argument('--checkpoint-interval', type=int, default=50_000,
                         help='Keep checkpoints every N new training steps and at the final step.')
     parser.add_argument('--log-dir', default='runs/',
                         help='Parent directory for timestamped training runs (default: runs/).')
     args = parser.parse_args()
     from deep_rl_for_swarms.mappo_schedules import validate_learning_rate
+    from deep_rl_for_swarms.mappo_replay import validate_replay
     try:
         validate_learning_rate(args.learning_rate, args.learning_rate_schedule, args.min_learning_rate)
+        validate_replay(args.replay_mode, args.replay_max_batches, args.replay_max_divergence)
     except ValueError as error:
         parser.error(str(error))
     if args.test_workers is not None and args.test_workers < 1:
