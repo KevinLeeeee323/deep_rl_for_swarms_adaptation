@@ -116,7 +116,7 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
             validate_environment(resume['config'], env, allow_reward_change=True)
             config['continuation'] = resume['continuation']
         with open(os.path.join(log_dir, 'config.json'), 'w', encoding='utf-8') as output:
-            json.dump(config, output, indent=2, allow_nan=False)
+            json.dump(config, output, indent=2, ensure_ascii=False, allow_nan=False)
         with tf.Graph().as_default(), U.single_threaded_session() as session:
             tf.set_random_seed(seed)
             with logger.scoped_configure(dir=log_dir, format_strs=['stdout', 'csv']):
