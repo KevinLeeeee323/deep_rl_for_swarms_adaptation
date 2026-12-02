@@ -59,17 +59,20 @@ class FreshTrainingOptionTests(unittest.TestCase):
     def test_cli_parses_entropy_and_independent_intervals_and_rejects_invalid_values(self):
         from deep_rl_for_swarms import run_multiagent_mappo as runner
         with patch.object(runner, 'train') as train, patch('sys.argv', [
-                'train', '--num-timesteps', '10240000', '--entropy-coef', '0.001',
+                'train', '--num-timesteps', '10240000', '--entropy-coef', '0.01',
+                '--entropy-coef-schedule', 'cosine', '--min-entropy-coef', '0.001',
                 '--checkpoint-interval', '50000', '--eval-interval', '100000',
                 '--test-interval', '200000']):
             runner.main()
             settings = train.call_args[1]
-            self.assertEqual(settings['entropy_coef'], .001)
+            self.assertEqual(settings['entropy_coef'], .01)
+            self.assertEqual(settings['entropy_coef_schedule'], 'cosine')
+            self.assertEqual(settings['min_entropy_coef'], .001)
             self.assertEqual(settings['test_interval'], 200000)
             self.assertEqual(settings['checkpoint_interval'], 50000)
             self.assertEqual(settings['eval_interval'], 100000)
         for args in [['--entropy-coef=-1'], ['--entropy-coef=nan'], ['--entropy-coef=inf'],
-                     ['--test-interval=-1']]:
+                     ['--test-interval=-1'], ['--min-entropy-coef=.1'], ['--min-entropy-coef=nan']]:
             with patch.object(runner, 'train') as train, patch('sys.argv', ['train'] + args), \
                     patch('sys.stderr', new_callable=io.StringIO):
                 with self.assertRaises(SystemExit) as error:

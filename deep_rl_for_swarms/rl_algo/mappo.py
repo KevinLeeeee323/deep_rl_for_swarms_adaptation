@@ -10,7 +10,8 @@ import tensorflow as tf
 from deep_rl_for_swarms.common import logger
 from deep_rl_for_swarms.common.mappo_evaluation import evaluate_scenarios, make_scenarios, summarize
 from deep_rl_for_swarms.policies.mlp_mean_embedding_policy import MlpPolicy
-from deep_rl_for_swarms.mappo_schedules import learning_rate_for_update, validate_learning_rate
+from deep_rl_for_swarms.mappo_schedules import (
+    entropy_coef_for_update, learning_rate_for_update, validate_entropy_coef, validate_learning_rate)
 from deep_rl_for_swarms.mappo_replay import (
     RecentRolloutReplay, RolloutBatch, replay_minibatches, validate_replay)
 
@@ -79,8 +80,10 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
           eval_env=None, eval_interval=50_000, eval_episodes=20, eval_seed=10_000,
           resume_checkpoint=None, initial_timesteps=0, checkpoint_interval=50_000,
           learning_rate_schedule='constant', min_learning_rate=0.0,
-          replay_mode='none', replay_max_batches=2, replay_max_divergence=0.1):
+          replay_mode='none', replay_max_batches=2, replay_max_divergence=0.1,
+          entropy_coef_schedule='constant', min_entropy_coef=0.0):
     validate_learning_rate(learning_rate, learning_rate_schedule, min_learning_rate)
+    validate_entropy_coef(entropy_coef, entropy_coef_schedule, min_entropy_coef)
     validate_replay(replay_mode, replay_max_batches, replay_max_divergence)
     if eval_env is None or eval_env is env:
         raise ValueError('Evaluation requires a separate environment.')
@@ -115,7 +118,9 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
                                              clipped_ratio * advantages_input))
     entropy = tf.reduce_mean(policy.pd.entropy())
     value_loss = tf.reduce_mean(tf.square(values - targets))
-    loss = policy_loss - entropy_coef * entropy + 0.5 * value_loss
+    # A placeholder changes no checkpoint variables or Adam slot names.
+    entropy_coef_input = tf.placeholder(tf.float32, shape=(), name='entropy_coef')
+    loss = policy_loss - entropy_coef_input * entropy + 0.5 * value_loss
     trainable = tf.get_collection(tf.GraphKeys.TRAINABLE_VARIABLES, policy.scope + '/pol/')
     trainable += tf.get_collection(tf.GraphKeys.TRAINABLE_VARIABLES, 'central_critic/')
     # A fed scalar adds no checkpoint variables, preserving old Adam/weight IO.
@@ -167,6 +172,8 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
     for update_index, start in enumerate(range(0, num_timesteps, rollout_steps)):
         current_learning_rate = learning_rate_for_update(
             learning_rate, learning_rate_schedule, min_learning_rate, update_index, planned_updates)
+        current_entropy_coef = entropy_coef_for_update(
+            entropy_coef, entropy_coef_schedule, min_entropy_coef, update_index, planned_updates)
         count = min(rollout_steps, num_timesteps - start)
         rollout = []
         completed_returns = []
@@ -213,7 +220,8 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
                      actions_input: np.vstack(actions[batch]),
                      old_logp: logp[batch].ravel(),
                      advantages_input: np.repeat(advantages[batch], env.nr_agents),
-                     targets: returns[batch], learning_rate_input: current_learning_rate})
+                     targets: returns[batch], learning_rate_input: current_learning_rate,
+                     entropy_coef_input: current_entropy_coef})
                 losses.append((actor_loss, critic_loss, batch_entropy))
         actor_loss, critic_loss, mean_entropy = np.mean(losses, axis=0)
         logger.record_tabular('TimestepsSoFar', initial_timesteps + start + count)
@@ -225,10 +233,14 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
         logger.record_tabular('ValueLoss', critic_loss)
         logger.record_tabular('Entropy', mean_entropy)
         logger.record_tabular('LearningRate', current_learning_rate)
+        logger.record_tabular('EntropyCoef', current_entropy_coef)
+        action_std = session.run(policy.pd.std, {obs_input: np.asarray(observations)[:1]})[0]
+        for dimension, std in enumerate(action_std, 1):
+            logger.record_tabular('ActionStd{}'.format(dimension), float(std))
+        logger.record_tabular('OptimizerUpdates', len(losses))
         if replay_metrics is not None:
             for column, value in replay_metrics.items():
                 logger.record_tabular(column, value)
-            logger.record_tabular('OptimizerUpdates', len(losses))
         step = start + count
         is_final = step == num_timesteps
         eval_mean_return = np.nan

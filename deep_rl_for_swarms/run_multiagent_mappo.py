@@ -15,16 +15,16 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
           checkpoint_interval=50_000, resume=None, test_workers=None, capture_bonus=None,
           learning_rate=3e-4, learning_rate_schedule='constant', min_learning_rate=0.0,
           replay_mode='none', replay_max_batches=2, replay_max_divergence=0.1,
-          entropy_coef=0.01, test_interval=0):
+          entropy_coef=0.01, test_interval=0,
+          entropy_coef_schedule='constant', min_entropy_coef=0.0):
     from deep_rl_for_swarms.mappo_eval_pool import evaluation_workers
     from deep_rl_for_swarms.mappo_tools import reward_settings, validate_test_interval
-    from deep_rl_for_swarms.mappo_schedules import validate_learning_rate
+    from deep_rl_for_swarms.mappo_schedules import validate_entropy_coef, validate_learning_rate
     from deep_rl_for_swarms.mappo_replay import validate_replay
     validate_learning_rate(learning_rate, learning_rate_schedule, min_learning_rate)
     validate_replay(replay_mode, replay_max_batches, replay_max_divergence)
     validate_test_interval(test_interval)
-    if not np.isfinite(entropy_coef) or entropy_coef < 0:
-        raise ValueError('entropy_coef must be finite and nonnegative.')
+    validate_entropy_coef(entropy_coef, entropy_coef_schedule, min_entropy_coef)
     test_workers = evaluation_workers(test_workers)
     reward = reward_settings(resume['config'] if resume is not None else None, capture_bonus)
     import tensorflow as tf
@@ -66,7 +66,8 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
                                   eval_episodes=eval_episodes, eval_seed=eval_seed,
                                   checkpoint_interval=checkpoint_interval,
                                   learning_rate=learning_rate, learning_rate_schedule=learning_rate_schedule,
-                                  entropy_coef=entropy_coef,
+                                  entropy_coef=entropy_coef, entropy_coef_schedule=entropy_coef_schedule,
+                                  min_entropy_coef=min_entropy_coef,
                                   min_learning_rate=min_learning_rate,
                                   replay_mode=replay_mode, replay_max_batches=replay_max_batches,
                                   replay_max_divergence=replay_max_divergence)
@@ -96,6 +97,12 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
                 'planned_updates': planned_updates, 'within_update': 'constant across all epochs and minibatches',
                 'resume_policy': 'restart over new budget from configured learning_rate; Adam state is restored',
                 'periodic_restarts': False},
+            'entropy_coef_schedule_runtime': {
+                'progress_basis': 'rollout_update_index / max(planned_updates - 1, 1)',
+                'planned_updates': planned_updates,
+                'within_update': 'constant across all epochs and minibatches',
+                'resume_policy': 'restart over new budget from configured entropy_coef; policy variance is restored',
+                'controls': 'entropy regularization weight; action standard deviation remains learned'},
             'environment_runtime': {'timestep_limit': env.timestep_limit,
                                     'capture_radius': env.capture_radius,
                                     'world_dt': env.world.dt, 'action_repeat': env.world.action_repeat,
@@ -191,6 +198,10 @@ def main():
     parser.add_argument('--learning-rate', type=float, default=3e-4)
     parser.add_argument('--entropy-coef', type=float, default=0.01,
                         help='Nonnegative entropy bonus coefficient (default: 0.01).')
+    parser.add_argument('--entropy-coef-schedule', choices=['constant', 'cosine'], default='constant',
+                        help='Optional entropy-weight decay over this run; default constant preserves legacy behavior.')
+    parser.add_argument('--min-entropy-coef', type=float, default=0.0,
+                        help='Final entropy weight with cosine decay (default: 0). Does not set action variance.')
     parser.add_argument('--learning-rate-schedule', choices=['constant', 'cosine'], default='constant',
                         help='Cosine decays from --learning-rate to --min-learning-rate over this run.')
     parser.add_argument('--min-learning-rate', type=float, default=0.0)
@@ -205,21 +216,20 @@ def main():
     parser.add_argument('--log-dir', default='runs/',
                         help='Parent directory for timestamped training runs (default: runs/).')
     args = parser.parse_args()
-    from deep_rl_for_swarms.mappo_schedules import validate_learning_rate
+    from deep_rl_for_swarms.mappo_schedules import validate_entropy_coef, validate_learning_rate
     from deep_rl_for_swarms.mappo_replay import validate_replay
     from deep_rl_for_swarms.mappo_tools import validate_test_interval
     try:
         validate_learning_rate(args.learning_rate, args.learning_rate_schedule, args.min_learning_rate)
         validate_replay(args.replay_mode, args.replay_max_batches, args.replay_max_divergence)
         validate_test_interval(args.test_interval)
+        validate_entropy_coef(args.entropy_coef, args.entropy_coef_schedule, args.min_entropy_coef)
     except ValueError as error:
         parser.error(str(error))
     if args.test_workers is not None and args.test_workers < 1:
         parser.error('--test-workers must be positive')
     if not np.isfinite(args.capture_bonus) or args.capture_bonus < 0:
         parser.error('--capture-bonus must be finite and nonnegative')
-    if not np.isfinite(args.entropy_coef) or args.entropy_coef < 0:
-        parser.error('--entropy-coef must be finite and nonnegative')
     for name in ('num_timesteps', 'rollout_steps', 'minibatch_steps', 'epochs',
                  'eval_interval', 'eval_episodes', 'test_episodes', 'checkpoint_interval'):
         if getattr(args, name) < 1:

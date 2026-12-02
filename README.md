@@ -309,6 +309,50 @@ epoch/minibatch 使用同一学习率。若整个预算只有一次更新，则�
 折扣后的数值认定 100 合适。建议将“余弦 + 奖金 1”和“余弦 + 奖金 100”作为
 同起点、同种子的对照。旧配置、已保存模型以及正在执行的评测不会被改成奖金 100。
 
+### 熵系数余弦下降与 minibatch 对照
+
+新训练和续训支持独立于学习率的熵系数调度，默认 `constant` 保持旧命令的行为。
+例如让熵系数从 `0.01` 逐步下降到 `0.001`：
+
+```text
+--entropy-coef 0.01 --entropy-coef-schedule cosine --min-entropy-coef 0.001
+```
+
+每轮 rollout 更新前计算 `c = c_min + 0.5 * (c_start - c_min) * (1 + cos(pi * p))`，
+其中 `p = update_index / (planned_updates - 1)`。第一轮使用初值、最后一轮使用下限，
+一轮内所有 epoch/minibatch 使用相同系数；只有一轮更新时使用初值。
+系数必须有限且满足 `0 <= min_entropy_coef <= entropy_coef`。
+续训继承来源参数；旧配置补为 `constant`、下限 `0`，新的余弦阶段按本次追加预算重新开始。
+actor、critic 和 Adam 恢复，策略方差不会按熵系数调度重置。
+
+调度改变损失中的 `-c * H` 权重，鼓励前期维持更多探索；它不会直接设定动作标准差，
+也不保证熵随时间单调下降或保证避免方差收缩。`progress.csv` 新增 `EntropyCoef`，
+与测量得到的 `Entropy` 区分；`ActionStd1`、`ActionStd2` 是更新结束后的动作标准差，
+`OptimizerUpdates` 是本轮实际 Adam 更新次数。配置的 `entropy_coef_schedule_runtime`
+记录进度和续训口径。调度使用 placeholder，不增加 TensorFlow 检查点变量。
+
+关闭回放、`rollout_steps=2048`、`epochs=5` 时：
+
+| `minibatch_steps` | 每个 epoch 的梯度更新次数 | 每个 rollout 的梯度更新次数 | 每个样本使用次数 |
+| --- | --- | --- | --- |
+| 64 | 32 | 160 | 5 |
+| 1024 | 2 | 10 | 5 |
+
+这里 minibatch 的单位是环境步，保留每一步的全部 10 个追捕者：64 步包含 640 条 actor
+局部样本和 64 条 critic 全局样本，1024 步包含 10240 条 actor 样本和 1024 条 critic 样本。
+每个 epoch 打乱并完整遍历一次 rollout。减少更新次数与降低学习率并不等价，较大批次也不
+保证效果更好。做批次对照时，两组使用相同训练预算、种子、奖励、学习率和熵系数调度。
+
+脚本增加 `-MinibatchSteps`、`-EntropyCoefSchedule` 和 `-MinEntropyCoef`，原有默认值保留。
+例如先做 200 万步实验，使用两个 minibatch 和熵系数衰减：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\train_mappo_long.ps1 -NumTimesteps 2000000 -MinibatchSteps 1024 -EntropyCoef 0.01 -EntropyCoefSchedule cosine -MinEntropyCoef 0.001
+```
+
+对照组只把 `-MinibatchSteps 1024` 改为 `-MinibatchSteps 64`。
+改变训练总预算也会改变学习率和熵系数的衰减速度，比较时应保持预算一致。
+
 ### 从头训练 1024 万步
 
 新训练入口现在支持 `--entropy-coef`，默认保持 `0.01`；本次长训练脚本显式设为
@@ -393,7 +437,8 @@ minibatch，两批有效数据使用 128 步 minibatch，均为每轮 160 次 Ad
 优势在有效数据池上统一归一化，critic 目标仍为采集时冻结的未归一化目标。
 回放会增加计算量，固定的是更新次数，并不是计算时间。
 
-`progress.csv` 在启用回放时增加以下列：
+以下是 `progress.csv` 的回放诊断列；其中 `OptimizerUpdates` 在所有训练模式下记录，
+以 `Replay` 开头的列仅在启用回放时记录：
 
 | 列 | 含义 |
 | --- | --- |
