@@ -12,6 +12,7 @@ from deep_rl_for_swarms.common.mappo_evaluation import evaluate_scenarios, make_
 from deep_rl_for_swarms.policies.mlp_mean_embedding_policy import MlpPolicy
 from deep_rl_for_swarms.mappo_schedules import (
     entropy_coef_for_update, learning_rate_for_update, validate_entropy_coef, validate_learning_rate)
+from deep_rl_for_swarms.mappo_diagnostics import policy_update_metrics
 from deep_rl_for_swarms.mappo_replay import (
     RecentRolloutReplay, RolloutBatch, replay_minibatches, validate_replay)
 
@@ -202,6 +203,9 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
             values, {state_input: [_global_state(env)]})[0]
         advantages = _advantages(rewards, old_values, dones, bootstrap, gamma, lam)
         returns = advantages + old_values
+        # Keep the newly collected rollout separate from optional replay. Reading
+        # these tensors after training consumes no policy samples or RNG state.
+        diagnostic_rollout = (obs, states, actions, logp, old_values, returns)
         replay_metrics = None
         if replay is not None:
             replay.add(RolloutBatch(obs, states, actions, logp, advantages, returns))
@@ -224,6 +228,19 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
                      entropy_coef_input: current_entropy_coef})
                 losses.append((actor_loss, critic_loss, batch_entropy))
         actor_loss, critic_loss, mean_entropy = np.mean(losses, axis=0)
+        current_obs, current_states, current_actions, behavior_logp, before_values, targets_now = diagnostic_rollout
+        updated_logp, updated_values = [], []
+        for offset in range(0, count, 1024):
+            stop = offset + 1024
+            batch_logp, batch_values = session.run([action_logp, values], {
+                obs_input: np.vstack(current_obs[offset:stop]),
+                actions_input: np.vstack(current_actions[offset:stop]),
+                state_input: current_states[offset:stop]})
+            updated_logp.append(batch_logp)
+            updated_values.append(batch_values)
+        diagnostics = policy_update_metrics(
+            behavior_logp.ravel(), np.concatenate(updated_logp), targets_now,
+            before_values, np.concatenate(updated_values), clip)
         logger.record_tabular('TimestepsSoFar', initial_timesteps + start + count)
         logger.record_tabular('TimestepsThisRun', start + count)
         logger.record_tabular('EpisodesThisIter', len(completed_returns))
@@ -232,6 +249,8 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
         logger.record_tabular('PolicyLoss', actor_loss)
         logger.record_tabular('ValueLoss', critic_loss)
         logger.record_tabular('Entropy', mean_entropy)
+        for name, value in diagnostics.items():
+            logger.record_tabular(name, value)
         logger.record_tabular('LearningRate', current_learning_rate)
         logger.record_tabular('EntropyCoef', current_entropy_coef)
         action_std = session.run(policy.pd.std, {obs_input: np.asarray(observations)[:1]})[0]

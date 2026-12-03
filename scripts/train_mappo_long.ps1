@@ -13,6 +13,7 @@ param(
     [ValidateRange(1, 2147483647)] [int]$CheckpointInterval = 50000,
     [ValidateRange(0, 2147483647)] [int]$TestInterval = 200000,
     [ValidateRange(1, 2147483647)] [int]$TestWorkers = 8,
+    [string]$LogDir = 'runs',
     [switch]$NoTest,
     [switch]$DryRun
 )
@@ -42,7 +43,7 @@ $trainingArguments = @(
     '--eval-interval', "$EvalInterval", '--eval-episodes', '20', '--eval-seed', '10000',
     '--checkpoint-interval', "$CheckpointInterval",
     '--test-interval', "$TestInterval", '--test-episodes', '200', '--test-seed', '30000',
-    '--test-workers', "$TestWorkers", '--log-dir', 'runs'
+    '--test-workers', "$TestWorkers", '--log-dir', $LogDir
 )
 if ($NoTest) { $trainingArguments += '--no-test' }
 

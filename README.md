@@ -387,6 +387,67 @@ powershell -ExecutionPolicy Bypass -File .\scripts\train_mappo_long.ps1
 `-NumTimesteps`、`-LearningRate`、`-MinLearningRate`、`-EntropyCoef`、
 `-CaptureBonus` 和 `-TestWorkers` 也可以显式覆盖。
 
+`progress.csv` 同时记录只读更新诊断：`ApproxKL` 是全部 PPO epoch 后在当前新采集
+rollout 上按 agent 平均的 k3 估计，`ClipFraction` 是其概率比超出裁剪区间的比例；
+`ExplainedVarianceBefore` / `ExplainedVariance` 分别比较更新前后 critic 对同一组冻结
+GAE return targets 的拟合，目标方差为 0 时记为 NaN。这些诊断也适用于恢复旧检查点，
+不新增模型参数、不改变损失或采样随机流；未包含 KL 提前停止或价值归一化。
+
+### 顺序执行 A/C/D 对照、1000 场景复评和 200 万步新训练
+
+在项目根目录执行统一脚本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run_mappo_experiments.ps1
+```
+
+默认使用 8 个评测进程，依次完成以下六个任务，前一个成功后才启动后一个：
+
+| 任务 | 起点 | 新增环境步数 | minibatch | 余弦学习率 | 熵系数 |
+| --- | --- | --- | --- | --- | --- |
+| A | `20261201_191914_301097_200000steps/1454720` | 500000 | 64 | `5e-5 → 1e-5` | 固定 0.001 |
+| C | 同 A | 500000 | 64 | `1e-5 → 2e-6` | 固定 0.001 |
+| D | 同 A | 500000 | 1024 | `1e-5 → 2e-6` | 固定 0.001 |
+| test_1804928 | `20261202_195030_975141_500000steps/1804928` | 1000 场景复评 | — | — | — |
+| test_1954720 | `20261202_195030_975141_500000steps/1954720` | 1000 场景复评 | — | — | — |
+| fresh_2m | 从头初始化 | 2000000 | 1024 | `3e-4 → 1e-5` | 余弦 `0.01 → 0.001` |
+
+A/C/D 完整恢复同一起点的 actor、critic、Adam，统一种子 1、rollout 2048、epochs 5、
+奖金 1、关闭回放。每 5 万步监控/保存，训练后复评所有保留模型，使用固定 seed30000 的
+200 场景。B 使用已有的 `20261202_195030_975141_500000steps`，不会重新训练。
+fresh_2m 调用现有 `train_mappo_long.ps1`，每 10 万步监控、每 5 万步保存，训练后按
+20 万步间隔复评候选，其他参数对应前文的 200 万步熵衰减实验。
+
+两次 1000 场景测试都显式使用已存在的 seed40000 场景 JSON，与 `1454720` 的历史
+1000 场景报告比较，读取实际基线数值（当前为 60.9%），不把该数值写死。
+若已有完整且协议一致的测试报告，会复用；新结果写入本次套件自己的报告目录，
+不会覆盖历史报告。
+
+本次所有新训练和汇总进入 `runs/experiment_suites/<时间戳>/`：
+
+- `A/`、`C/`、`D/`、`fresh_2m/` 下分别保存各自的时间戳 run。
+- `reports/factorial_final_200_seed30000.csv` 对齐 A/B/C/D 的 50 万步终点，均为累计 `1954720`。
+- `reports/comparison_1000_seed40000.csv` 比较基线和两个新测模型，并给出相对基线的成功率差。
+- `state.json` 保存各阶段状态、实际 run/报告位置和命令；终端会打印本次套件路径。
+
+阶段日志写入 `logs/mappo_experiments_<时间戳>/`。脚本遇到失败会停止，已完成任务不重跑。
+原进程退出后，可使用同一个套件路径接着执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run_mappo_experiments.ps1 -Resume runs\experiment_suites\<时间戳>
+```
+
+若训练已经写出最终检查点、只是训练后复评失败，会补评测并复用已完成的模型结果。
+若训练中途失败，重试该组会从原定共同起点重新开始，旧的不完整 run 保留；不会把
+中断采样器当成可精确恢复的状态。训练完成的判据是有效的最终检查点与完整复评报告。
+可用 `-Workers 4` 调整评测进程数；恢复时不指定则继承此前配置。
+
+先检查六条命令、输入文件和输出规划而不训练：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run_mappo_experiments.ps1 -DryRun
+```
+
 独立复评间隔同样适用于 `resume --test-interval N`，默认继承来源配置的
 `test.checkpoint_interval`；旧配置缺少该字段时仍复评全部模型。
 单独调用 `test-all` 默认仍评测全部保存模型，显式传入该参数才会筛选：
