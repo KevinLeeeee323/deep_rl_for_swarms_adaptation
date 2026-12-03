@@ -47,7 +47,7 @@
     "windows_path_restore": "A real TensorFlow 1 checkpoint generated on Linux was copied, given Windows absolute/backslash paths and restored; every saved model/Adam variable matched the continuation baseline.",
     "parallel_evaluation": "Serial and spawn process results match in the integration suite.",
     "limitations": [
-      "Historical Windows-trained weights and original ignored run reports are not available here.",
+      "Initial 50-test verification used Linux-generated checkpoints with simulated Windows paths. Imported historical Windows weights have not yet been restored for Linux training or evaluation.",
       "Full six-stage historical experiment suite was not rerun.",
       "CPU MAPPO only; TRPO/MPI and GPU were not validated."
     ],
@@ -62,5 +62,34 @@
     "scripts/run_mappo_experiments.py": "06a7c19a485617346d2e7089fb10b8565362a000a73034e94212d719888e4ea2",
     "scripts/train_mappo_long.sh": "7d6bafda4b94f5ef58b9fb0fde695bdb9a847eb3da36ea45d12b70c93df3a13a",
     "scripts/run_mappo_experiments.sh": "1a59918683018993d430026c405bb59aa7772cba886d725ea0d7d030bacc7382"
+  },
+  "windows_archive": {
+    "checked_on": "2026-12-03",
+    "source_platform": "Windows",
+    "current_storage": "Local runs/ directory on Linux; ignored by Git and not distributed with the branch.",
+    "timestamped_runs": [
+      "runs/20261123_105105_337779_400000steps",
+      "runs/20261123_122746_387474_600000steps",
+      "runs/20261125_090408_702662_499648steps",
+      "runs/20261125_175110_073807_500000steps",
+      "runs/20261201_162630_682742_500000steps",
+      "runs/20261201_191914_301097_200000steps",
+      "runs/20261201_213724_519284_10240000steps",
+      "runs/20261202_172601_311373_500000steps",
+      "runs/20261202_195030_975141_500000steps"
+    ],
+    "capture_bonus_experiments": [
+      "runs/capture_bonus_experiments/bonus_10",
+      "runs/capture_bonus_experiments/bonus_100"
+    ],
+    "experiment_suite": "runs/experiment_suites/20261202_230604_979830",
+    "linux_validation_runs": "runs/linux_smoke",
+    "preflight": {
+      "command": "bash scripts/run_mappo_experiments.sh --dry-run",
+      "status": "passed",
+      "log": "logs/mappo_linux_archive_preflight.log",
+      "scope": "Read-only validation of the imported source checkpoints, B report, baseline report and scenario protocol; prints all six commands without executing tasks."
+    },
+    "historical_results_reevaluated_on_linux": false
   }
 }

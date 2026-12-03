@@ -62,11 +62,22 @@ CPU 设备及数值库线程数；已有环境变量优先。日志写入 `logs/
 直接调用 Python 入口时，在无桌面服务器上可以先设置 `export MPLBACKEND=Agg`。
 默认训练和算法参数延续 Windows 版本，迁移本身不更改奖励、网络或评测协议。
 
-### 迁移旧模型、续训与独立评测
+### 已保存的 Windows 实验、续训与独立评测
 
-将 Windows 的整个 run 目录复制到本机 `runs/`，保留 `config.json`、
-`checkpoints.json` 和所需数字步数目录内的 `model.index`、`model.data-*`、`model.meta`。
-同时复制需要复用的场景 JSON 和历史报告；这些训练文件被 Git 忽略，不会随分支自动出现。
+原 Windows 训练资料已复制到当前工作目录的 `runs/`，来源也已记录在
+[`AGENTS.md`](AGENTS.md)。本机现有资料包括：
+
+| 位置 | 来源与内容 |
+| --- | --- |
+| `runs/20261123_*` 至 `runs/20261202_*` 的时间戳目录 | Windows 上的基线训练、续训、长训练和对应评测记录 |
+| `runs/capture_bonus_experiments/bonus_10/`、`bonus_100/` | Windows 上的捕获奖金对照实验，内部 run 时间戳为 20261203 |
+| `runs/experiment_suites/20261202_230604_979830/` | Windows 上的 A/C/D 对照、1000 场景比较和从头训练实验套件 |
+| `runs/linux_smoke/` | Linux 适配时新生成的短训练与评测验证记录 |
+
+上述 Windows 目录中的配置、模型及历史报告可在本机读取，无需再次复制。
+`runs/` 仍被 Git 忽略：资料保存在当前机器，其他机器仅检出分支不会获得这些文件。
+以后迁移到其他机器时，应复制所需 run 的 `config.json`、`checkpoints.json`、
+数字步数目录中的 `model.index`、`model.data-*`、`model.meta`，以及需复用的场景和报告。
 清单中的 Windows 分隔符和旧绝对检查点路径会定位到新 run 内的数字步数目录。
 工具优先使用仍可读取的场景文件，否则查找 run 内已复制的 `test/*/scenarios.json`。
 自定义场景若没有复制，应通过 `--test-scenarios` 显式指定新位置。
@@ -97,7 +108,9 @@ bash scripts/run_mappo_experiments.sh --workers 8
 bash scripts/run_mappo_experiments.sh --resume 'runs/experiment_suites/<时间戳>'
 ```
 
-此编排需要原来的起点检查点、B 组完整报告和 1000 场景基线报告；缺少输入会在预检时报出。
+此编排需要原来的起点检查点、B 组完整报告和 1000 场景基线报告。
+2026-12-03 已使用本机迁入的 Windows 资料通过 `--dry-run` 预检，并生成六阶段命令；
+未启动训练或复评。其他机器缺少输入时会在预检时报出。
 所有子任务和失败后补评测都使用启动编排的同一个 Python，不依赖 PowerShell。
 六阶段套件的 `state.json` 含绝对工作路径，应在 Linux 上新建套件；
 `--resume` 用于本机同一路径的套件，不直接恢复 Windows 的编排状态。
@@ -113,8 +126,10 @@ MPLBACKEND=Agg ./.venv/bin/python -m unittest discover -s tests -p 'test_mappo*.
 2026-12-03 本机验证：**50 项测试通过**；Bash 入口完成 16 步真实训练，
 随后使用 2 个进程对 2 个检查点各评测 2 个场景；`pip check` 通过。
 具体验证范围见 [`docs/verification/linux.json`](docs/verification/linux.json)。
-旧 Windows 训练权重未包含在本仓库中，迁移测试使用真实生成的 TensorFlow 1
-检查点与模拟的 Windows 配置路径；完整六阶段历史实验未重新运行。
+上述 50 项测试是在 Windows 资料复制到本机之前执行的，迁移测试当时使用
+真实生成的 TensorFlow 1 检查点与模拟的 Windows 配置路径。
+目前历史权重和报告已在本机 `runs/` 中，且六阶段编排的输入预检已通过；
+尚未使用这些历史权重在 Linux 上重新训练或复评，完整六阶段实验也未重新运行。
 以下后续章节中的 PowerShell 命令保留作为 Windows 用法参考；Linux 使用
 `./.venv/bin/python`、`/` 路径分隔符和上述 `.sh` 入口，Python 参数含义相同。
 

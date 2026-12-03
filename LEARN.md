@@ -154,7 +154,7 @@ a=\mu(s)+\sigma\epsilon,\qquad \epsilon\sim N(0,1)
 
 **`entropy_coef` 是“鼓励探索”的权重。**
 
-你的训练损失在 [mappo.py](C:/Users/lizhi/Desktop/deep_rl_for_swarms/deep_rl_for_swarms/rl_algo/mappo.py:127) 中是：
+你的训练损失在 [mappo.py](deep_rl_for_swarms/rl_algo/mappo.py) 中是：
 
 ```python
 loss = policy_loss - entropy_coef * entropy + 0.5 * value_loss
@@ -325,6 +325,6 @@ L=L_{\rm task}
 
 大于目标就往下拉，小于目标就往上推。而且它逐维约束，避免出现“一维标准差很大、另一维很小，但总熵恰好合适”的情况。
 
-工程上，当前 [续训接口](C:/Users/lizhi/Desktop/deep_rl_for_swarms/deep_rl_for_swarms/mappo_tools.py:195)明确禁止负的 `entropy_coef`，也没有后期自动反号的调度，所以直接传负值会报错。要实现上述机制，需要增加相应的调度或正则项。
+工程上，当前 [续训接口](deep_rl_for_swarms/mappo_tools.py)明确禁止负的 `entropy_coef`，也没有后期自动反号的调度，所以直接传负值会报错。要实现上述机制，需要增加相应的调度或正则项。
 
 这些机制能改变后期探索强度；**是否能改善捕获能力，仍需由任务指标验证。** 惩罚高熵可以让动作分布更集中，但集中到一个差策略附近，也同样可能发生。
