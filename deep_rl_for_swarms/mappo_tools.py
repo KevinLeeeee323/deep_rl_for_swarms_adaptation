@@ -10,7 +10,7 @@ import copy
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import time
 
 import numpy as np
@@ -56,13 +56,26 @@ def _read_json(path):
         return json.load(source)
 
 
+def _checkpoint_in_run(run_dir, saved):
+    """Resolve manifest entries after copying a Windows run to another host."""
+    path = Path(str(saved).replace('\\', '/'))
+    if path.is_absolute() or PureWindowsPath(str(saved)).is_absolute():
+        # Only the numeric step and model prefix belong to this run. Never
+        # restore a different run via an obsolete absolute manifest path.
+        path = Path(path.parent.name) / path.name
+    path = (run_dir / path).resolve()
+    if path.parent.parent != run_dir or not path.parent.name.isdigit():
+        raise ValueError('Manifest checkpoint must be inside a numeric step directory of its run.')
+    return path
+
+
 def resolve_checkpoint(checkpoint, model='final'):
     """Accept a step directory, model prefix/.index/.meta, or a run directory."""
     path = Path(checkpoint).expanduser().resolve()
     if path.is_dir() and (path / 'config.json').is_file():
         run_dir = path
         selection = _read_json(run_dir / 'checkpoints.json')
-        path = (run_dir / selection[model]['path']).resolve()
+        path = _checkpoint_in_run(run_dir, selection[model]['path'])
     else:
         if path.is_dir():
             path = path / 'model'
@@ -92,7 +105,7 @@ def resolve_checkpoint(checkpoint, model='final'):
         for entry in _read_json(selection_path).values():
             if not isinstance(entry, dict) or 'path' not in entry:
                 continue
-            if (run_dir / entry['path']).resolve() == path:
+            if _checkpoint_in_run(run_dir, entry['path']) == path:
                 if entry['step'] != step:
                     raise ValueError('Checkpoint step disagrees with checkpoints.json.')
                 record.update(entry)
@@ -142,7 +155,7 @@ def _scenario_path(source, seed, explicit_path=None, episodes=5):
         return None
     saved = source['config'].get('test', {}).get('scenarios_path')
     if saved:
-        path = Path(saved)
+        path = Path(str(saved).replace('\\', '/'))
         if not path.is_absolute() and not path.is_file():
             path = source['run_dir'] / path
         if path.is_file():
@@ -413,7 +426,7 @@ def _test_sources(sources, test_seed=None, test_episodes=None, test_scenarios=No
         raise FileExistsError('Test output already exists; choose --output-dir or move it: {}'.format(output_dir))
     manifest_path = source['run_dir'] / 'checkpoints.json'
     manifest = _read_json(manifest_path) if manifest_path.exists() else {}
-    alias_snapshot = {name: str((source['run_dir'] / manifest[name]['path']).resolve())
+    alias_snapshot = {name: str(_checkpoint_in_run(source['run_dir'], manifest[name]['path']))
                       for name in CHECKPOINT_ALIASES
                       if isinstance(manifest.get(name), dict) and manifest[name].get('path')}
     if select_candidate:

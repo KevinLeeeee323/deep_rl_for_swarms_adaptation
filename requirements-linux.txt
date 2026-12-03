@@ -1,0 +1,13 @@
+# Linux x86_64 / CPython 3.7; preserve TensorFlow 1 graphs and checkpoint names.
+# Install with .venv/bin/python -m pip install -r requirements-linux.txt
+tensorflow==1.15.5
+numpy==1.18.5
+scipy==1.4.1
+gym==0.10.5
+networkx==2.5.1
+Shapely==1.7.1
+fast-histogram==0.9
+matplotlib==3.2.2
+protobuf==3.20.3
+pyglet==1.5.27
+imageio-ffmpeg==0.4.9

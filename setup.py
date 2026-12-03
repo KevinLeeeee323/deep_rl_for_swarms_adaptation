@@ -1,8 +1,19 @@
 from setuptools import setup, find_packages
+from pathlib import Path
+import sys
+
+
+def platform_requirements(legacy):
+    """Keep legacy Windows dependencies; use the tested MAPPO set on Linux."""
+    if sys.platform.startswith('linux'):
+        lines = Path(__file__).with_name('requirements-linux.txt').read_text().splitlines()
+        return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith('#')]
+    return legacy
 
 setup(
     name='deep_rl_for_swarms',
-    version='',
+    version='0.1.0',
+    python_requires='>=3.7,<3.8' if sys.platform.startswith('linux') else '>=3.6',
     packages=[package for package in find_packages()
               if package.startswith('deep_rl_for_swarms')],
     url='',
@@ -11,7 +22,7 @@ setup(
     author_email='',
     description='',
     extras_require={'mappo-test': ['imageio-ffmpeg==0.4.9']},
-    install_requires=['absl-py == 0.2.2',
+    install_requires=platform_requirements(['absl-py == 0.2.2',
                       'astor == 0.7.1',
                       'bleach == 3.1.4',
                       'certifi == 2018.4.16',
@@ -48,5 +59,5 @@ setup(
                       'termcolor == 1.1.0',
                       'urllib3 == 1.24.2',
                       'Werkzeug == 0.15.3'
-                      ]
+                      ])
 )

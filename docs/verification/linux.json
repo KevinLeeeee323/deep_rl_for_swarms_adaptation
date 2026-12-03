@@ -1,0 +1,66 @@
+{
+  "verified_on": "2026-12-03",
+  "timezone": "Asia/Shanghai",
+  "branch": "codex/mappo-linux",
+  "base_branch": "origin/codex/mappo-windows",
+  "base_commit": "2516542",
+  "runtime": {
+    "system": "Linux",
+    "machine": "x86_64",
+    "python": "3.7.16",
+    "packages": {
+      "tensorflow": "1.15.5",
+      "numpy": "1.18.5",
+      "scipy": "1.4.1",
+      "gym": "0.10.5",
+      "Shapely": "1.7.1",
+      "matplotlib": "3.2.2"
+    }
+  },
+  "unit_and_integration_tests": {
+    "command": "MPLBACKEND=Agg .venv/bin/python -m unittest discover -s tests -p 'test_mappo*.py'",
+    "tests": 50,
+    "status": "passed",
+    "log": "logs/mappo_linux_tests.log"
+  },
+  "bash_smoke": {
+    "status": "complete",
+    "environment_steps": 16,
+    "checkpoint_steps": [
+      16,
+      8
+    ],
+    "scenarios_per_model": 2,
+    "workers": 2,
+    "report": "runs/linux_smoke/20261203_223223_990427_16steps/test/validation_2_seed30000",
+    "log": "logs/mappo_linux_smoke.log"
+  },
+  "other_checks": [
+    "Editable package installation",
+    "pip check: no broken requirements",
+    "Offline installation resolution of requirements-linux.lock.txt",
+    "Python compileall",
+    "Bash syntax",
+    "git diff --check"
+  ],
+  "scope": {
+    "windows_path_restore": "A real TensorFlow 1 checkpoint generated on Linux was copied, given Windows absolute/backslash paths and restored; every saved model/Adam variable matched the continuation baseline.",
+    "parallel_evaluation": "Serial and spawn process results match in the integration suite.",
+    "limitations": [
+      "Historical Windows-trained weights and original ignored run reports are not available here.",
+      "Full six-stage historical experiment suite was not rerun.",
+      "CPU MAPPO only; TRPO/MPI and GPU were not validated."
+    ],
+    "logs_and_smoke_runs": "Local files under ignored logs/ and runs/; not included in the commit."
+  },
+  "source_sha256": {
+    "requirements-linux.txt": "0d60b97de7213762db2a88df40ab329afa08769124a1f85878e6763ec8243d7b",
+    "requirements-linux.lock.txt": "c588644a30d209e8303f40123766ea4ef55e6a1a779e846e925886958e4484ae",
+    "environment-linux.yml": "28b79d2e0c96eb87224872138a492e2d8631fa189e30f5e3d51dab20a547e881",
+    "setup.py": "289fd563fc176e274f1ee009211f34730c9a8efa96eeb98299937ca76197602c",
+    "deep_rl_for_swarms/mappo_tools.py": "b2c6a93f008e51c85eacc7342020ad32bcece808d75e59fd0c167ad35bc98e19",
+    "scripts/run_mappo_experiments.py": "06a7c19a485617346d2e7089fb10b8565362a000a73034e94212d719888e4ea2",
+    "scripts/train_mappo_long.sh": "7d6bafda4b94f5ef58b9fb0fde695bdb9a847eb3da36ea45d12b70c93df3a13a",
+    "scripts/run_mappo_experiments.sh": "1a59918683018993d430026c405bb59aa7772cba886d725ea0d7d030bacc7382"
+  }
+}

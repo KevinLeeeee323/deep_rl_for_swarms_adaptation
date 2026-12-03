@@ -51,6 +51,9 @@ class ExperimentScriptTests(unittest.TestCase):
         root, suite = Path('workspace').resolve(), Path('suite').resolve()
         jobs = runner.build_plan(root, suite, 4)
         self.assertEqual([job['id'] for job in jobs], runner.TASK_IDS)
+        for job in jobs:
+            self.assertEqual(job['command'][0], sys.executable)
+            self.assertNotIn('powershell.exe', job['command'])
         for job, expected in zip(jobs[:3], [('64', '0.00005', '0.00001'),
                                           ('64', '0.00001', '0.000002'),
                                           ('1024', '0.00001', '0.000002')]):
@@ -69,9 +72,9 @@ class ExperimentScriptTests(unittest.TestCase):
             self.assertEqual(job['command'][job['command'].index('--test-seed') + 1], '40000')
             self.assertIn('pursuit_58bcaab2ef_seed40000_1000episodes.json', ' '.join(job['command']))
         fresh = jobs[-1]['command']
-        for flag, value in [('-NumTimesteps', '2000000'), ('-MinibatchSteps', '1024'),
-                            ('-EntropyCoef', '0.01'), ('-EntropyCoefSchedule', 'cosine'),
-                            ('-MinEntropyCoef', '0.001'), ('-TestWorkers', '4')]:
+        for flag, value in [('--num-timesteps', '2000000'), ('--minibatch-steps', '1024'),
+                            ('--entropy-coef', '0.01'), ('--entropy-coef-schedule', 'cosine'),
+                            ('--min-entropy-coef', '0.001'), ('--test-workers', '4')]:
             self.assertEqual(fresh[fresh.index(flag) + 1], value)
 
     def test_test_retry_reuses_report_without_overwriting(self):

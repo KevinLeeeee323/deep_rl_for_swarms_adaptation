@@ -7,6 +7,7 @@ import csv
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -106,6 +107,44 @@ class CheckpointToolsTests(unittest.TestCase):
             self.assertEqual(resolve_checkpoint(path)['step'], 8)
         self.assertEqual(resolve_checkpoint(self.continued, model='best')['step'], 8)
         self.assertEqual(resolve_checkpoint(self.continued, model='final')['step'], 12)
+
+    def test_moved_windows_run_restores_all_variables_and_finds_copied_scenarios(self):
+        from deep_rl_for_swarms.mappo_tools import _scenario_path
+        from deep_rl_for_swarms.common.mappo_evaluation import make_scenarios
+        with tempfile.TemporaryDirectory(prefix='mappo_windows_move_') as folder:
+            moved = Path(folder) / '迁移 run'
+            shutil.copytree(str(self.source), str(moved))
+            manifest_path = moved / 'checkpoints.json'
+            manifest = read_json(manifest_path)
+            manifest['best']['path'] = '8\\model'
+            manifest['final']['path'] = r'C:\Users\lizhi\Desktop\old_run\8\model'
+            manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+            # TensorFlow's checkpoint state file can also contain the old drive.
+            (moved / '8/checkpoint').write_text('model_checkpoint_path: "C:/old_run/8/model"\n')
+            config = read_json(moved / 'config.json')
+            suite = make_scenarios(config['environment_settings'], 30000, 200)
+            suite_path = moved / 'test/validation_200_seed30000/scenarios.json'
+            suite_path.parent.mkdir(parents=True)
+            suite_path.write_text(json.dumps(suite), encoding='utf-8')
+            config['test']['scenarios_path'] = r'C:\old_repo\test_scenarios\custom.json'
+            (moved / 'config.json').write_text(json.dumps(config), encoding='utf-8')
+            before = file_hashes(moved)
+            for alias in ('best', 'final'):
+                source = resolve_checkpoint(moved, model=alias)
+                self.assertEqual(source['checkpoint'], str(moved / '8/model'))
+                self.assertEqual(_scenario_path(source, 30000, episodes=200), str(suite_path))
+            config['test']['scenarios_path'] = r'test\validation_200_seed30000\scenarios.json'
+            source['config'] = config
+            self.assertEqual(_scenario_path(source, 30000, episodes=200), str(suite_path))
+            metrics = dict(mean_episode_return=0., std_episode_return=0., success_rate=0.,
+                           mean_minimum_distance=1., mean_final_distance=2.)
+            with patch('deep_rl_for_swarms.rl_algo.mappo._evaluate', return_value=metrics):
+                continued = Path(resume_training(moved, 4, test=False, log_dir=str(Path(folder) / 'output')))
+            old = self.tf.train.NewCheckpointReader(str(moved / '8/model'))
+            baseline = self.tf.train.NewCheckpointReader(str(continued / '8/model'))
+            for name in old.get_variable_to_shape_map():
+                np.testing.assert_array_equal(old.get_tensor(name), baseline.get_tensor(name))
+            self.assertEqual(file_hashes(moved), before)
 
     def test_reward_override_preserves_checkpoint_and_is_inherited_by_later_runs(self):
         config = read_json(self.bonus_run / 'config.json')

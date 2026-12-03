@@ -5,6 +5,119 @@ https://github.com/openai/baselines/
 
 https://github.com/openai/multiagent-particle-envs/
 
+## Linux MAPPO（`codex/mappo-linux`）
+
+本分支从 Windows 训练分支 `origin/codex/mappo-windows` 的 `2516542` 创建。
+之前的聊天「代码续训等工程调整以及问答」已保存至
+[`docs/history/windows-training-chat.json`](docs/history/windows-training-chat.json)：
+包含 39 个回合中读取到的用户和助手消息，来源链接和保存范围也记录在 JSON 内；
+不包含工具执行过程、终端输出和内部推理，不是原始会话文件的完整导出。
+实验沿革和结果仍见 [`TrainingLog.md`](TrainingLog.md)。
+
+### 安装与启动
+
+支持 Linux x86_64、Python 3.7.16、TensorFlow 1.15.5 的 CPU 运行。
+继续使用 TensorFlow 1 的图和变量命名，以恢复原来的 actor、critic 和 Adam 状态。
+项目依赖 `tf.contrib`，不能直接使用系统 Python 3.8+ 或 TensorFlow 2。
+依赖版本见 [`requirements-linux.txt`](requirements-linux.txt)，完整验证环境另存为
+[`requirements-linux.lock.txt`](requirements-linux.lock.txt)。
+
+在仓库根目录执行（需要已安装 Conda）：
+
+```bash
+conda env create --prefix ./.venv --file environment-linux.yml
+./.venv/bin/python -m pip install --no-deps -e .
+./.venv/bin/python -m pip check
+```
+
+如果已经有隔离的 Python 3.7 环境，也可以在该环境中安装：
+
+```bash
+python -m pip install -r requirements-linux.lock.txt
+python -m pip install --no-deps -e .
+```
+
+本次 Linux 依赖针对 MAPPO；TRPO 的 MPI 工具链需要另外安装，未纳入本次验证。
+`setup.py` 在 Linux 上读取此依赖清单，不再安装 2018 年整套旧版本或强制安装 MPI。
+
+先查看长训练命令，然后按需启动：
+
+```bash
+bash scripts/train_mappo_long.sh --dry-run
+bash scripts/train_mappo_long.sh --num-timesteps 2000000 --minibatch-steps 1024 \
+  --entropy-coef 0.01 --entropy-coef-schedule cosine --min-entropy-coef 0.001
+```
+
+脚本默认与原 Windows 长训练脚本一致：1024 万环境步，种子 1，
+rollout/minibatch/epochs 为 2048/64/5，学习率余弦下降 `3e-4 → 1e-5`，
+熵系数固定 0.001、奖金 1、关闭回放；每 10 万步监控、5 万步保存，
+训练后按 20 万步间隔复评。脚本后的 Python 参数覆盖相应默认值，
+`--no-test` 跳过训练后的批量复评，`--help` 查看参数。
+
+两个 `.sh` 入口默认使用仓库 `.venv/bin/python`，可通过 `MAPPO_PYTHON` 指定其他环境。
+从其他目录调用也会先切换到仓库根目录。脚本设置无桌面绘图 `MPLBACKEND=Agg`、
+CPU 设备及数值库线程数；已有环境变量优先。日志写入 `logs/`，训练结果写入 `runs/`，
+训练失败会保留日志并返回非零退出码。
+
+直接调用 Python 入口时，在无桌面服务器上可以先设置 `export MPLBACKEND=Agg`。
+默认训练和算法参数延续 Windows 版本，迁移本身不更改奖励、网络或评测协议。
+
+### 迁移旧模型、续训与独立评测
+
+将 Windows 的整个 run 目录复制到本机 `runs/`，保留 `config.json`、
+`checkpoints.json` 和所需数字步数目录内的 `model.index`、`model.data-*`、`model.meta`。
+同时复制需要复用的场景 JSON 和历史报告；这些训练文件被 Git 忽略，不会随分支自动出现。
+清单中的 Windows 分隔符和旧绝对检查点路径会定位到新 run 内的数字步数目录。
+工具优先使用仍可读取的场景文件，否则查找 run 内已复制的 `test/*/scenarios.json`。
+自定义场景若没有复制，应通过 `--test-scenarios` 显式指定新位置。
+
+```bash
+checkpoint=runs/20261201_191914_301097_200000steps/1454720
+./.venv/bin/python -m deep_rl_for_swarms.mappo_tools resume "$checkpoint" \
+  --additional-timesteps 500000 --seed 1 --minibatch-steps 64 \
+  --learning-rate 5e-5 --learning-rate-schedule cosine --min-learning-rate 1e-5 \
+  --entropy-coef 0.001 --capture-bonus 10 --replay-mode none \
+  --test-workers 8 --note "Linux：1454720起点，奖金10，追加50万步"
+
+./.venv/bin/python -m deep_rl_for_swarms.mappo_tools test "$checkpoint" \
+  --test-seed 40000 --test-episodes 1000 --workers 8
+./.venv/bin/python -m deep_rl_for_swarms.mappo_tools test-all 'runs/<run目录>' --workers 8
+```
+
+续训重新开始本次预算对应的学习率/熵系数调度，需显式设置想要的起止值。
+环境随机流重新开始，不是恢复采样器状态的逐位断点续跑。
+Windows 记录中的 `1454720` 在 1000 场景上为 60.9%；奖金 +10 的 `1954720`
+在 200 场景上为 70.5%，仍待 1000 场景复评。这些是历史结果，不是 Linux 重测结果。
+
+原 A/C/D、两次 1000 场景复评和 200 万步从头训练的六阶段编排可直接运行：
+
+```bash
+bash scripts/run_mappo_experiments.sh --dry-run
+bash scripts/run_mappo_experiments.sh --workers 8
+bash scripts/run_mappo_experiments.sh --resume 'runs/experiment_suites/<时间戳>'
+```
+
+此编排需要原来的起点检查点、B 组完整报告和 1000 场景基线报告；缺少输入会在预检时报出。
+所有子任务和失败后补评测都使用启动编排的同一个 Python，不依赖 PowerShell。
+六阶段套件的 `state.json` 含绝对工作路径，应在 Linux 上新建套件；
+`--resume` 用于本机同一路径的套件，不直接恢复 Windows 的编排状态。
+
+### 验证
+
+```bash
+MPLBACKEND=Agg ./.venv/bin/python -m unittest discover -s tests -p 'test_mappo*.py'
+```
+
+覆盖真实小步训练、全部模型/Adam 变量恢复、累计步数与配置继承、
+复制后 Windows 路径的检查点恢复，以及 spawn 多进程和串行评测结果一致性。
+2026-12-03 本机验证：**50 项测试通过**；Bash 入口完成 16 步真实训练，
+随后使用 2 个进程对 2 个检查点各评测 2 个场景；`pip check` 通过。
+具体验证范围见 [`docs/verification/linux.json`](docs/verification/linux.json)。
+旧 Windows 训练权重未包含在本仓库中，迁移测试使用真实生成的 TensorFlow 1
+检查点与模拟的 Windows 配置路径；完整六阶段历史实验未重新运行。
+以下后续章节中的 PowerShell 命令保留作为 Windows 用法参考；Linux 使用
+`./.venv/bin/python`、`/` 路径分隔符和上述 `.sh` 入口，Python 参数含义相同。
+
 ## 项目结构与用途
 
 本项目用于多智能体连续控制实验，包含智能体聚集（Rendezvous）和追逃（Pursuit-Evasion）环境。当前 TRPO 入口默认运行聚集任务。MAPPO 入口运行追逃任务，集成固定 20 场景监控、周期模型保存和训练后的 200 场景批量筛选。
@@ -61,10 +174,10 @@ mpirun -np 4 python run_multiagent_trpo.py
 
 ## MAPPO
 
-From the repository root, use the existing TensorFlow 1 environment.
+From the repository root, use the Linux TensorFlow 1 environment configured above.
 
 ```sh
-.\.venv\python.exe -m deep_rl_for_swarms.run_multiagent_mappo
+./.venv/bin/python -m deep_rl_for_swarms.run_multiagent_mappo
 ```
 
 MAPPO trains the continuous-control `PursuitEvasionEnv`, using its example

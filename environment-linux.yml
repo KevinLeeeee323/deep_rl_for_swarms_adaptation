@@ -1,0 +1,10 @@
+# conda env create --prefix ./.venv --file environment-linux.yml
+channels:
+  - defaults
+dependencies:
+  - python=3.7.16
+  - pip=22.3.1
+  - setuptools=65.6.3
+  - wheel=0.38.4
+  - pip:
+      - -r requirements-linux.lock.txt

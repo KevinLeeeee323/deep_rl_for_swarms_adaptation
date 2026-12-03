@@ -6,7 +6,7 @@ import datetime
 import json
 import os
 from pathlib import Path
-import shutil
+import shlex
 import subprocess
 import sys
 
@@ -25,7 +25,7 @@ def write_state(path, state):
 
 
 def build_plan(root, directory, workers):
-    python = str(root / '.venv/python.exe')
+    python = sys.executable
     source = root / 'runs/20261201_191914_301097_200000steps/1454720'
     tested_run = root / 'runs/20261202_195030_975141_500000steps'
     tools = [python, '-u', '-m', 'deep_rl_for_swarms.mappo_tools']
@@ -59,23 +59,22 @@ def build_plan(root, directory, workers):
         jobs.append(dict(id='test_' + str(step), kind='test', command=command,
                          canonical_report=str(canonical), step=step))
     parent = directory / 'fresh_2m'
-    command = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-               str(root / 'scripts/train_mappo_long.ps1'), '-NumTimesteps', '2000000',
-               '-MinibatchSteps', '1024', '-EntropyCoef', '0.01', '-EntropyCoefSchedule', 'cosine',
-               '-MinEntropyCoef', '0.001', '-LearningRate', '0.0003', '-MinLearningRate', '0.00001',
-               '-Seed', '1', '-CaptureBonus', '1', '-EvalInterval', '100000',
-               '-CheckpointInterval', '50000', '-TestInterval', '200000',
-               '-TestWorkers', str(workers), '-LogDir', str(parent)]
+    command = [python, '-u', '-m', 'deep_rl_for_swarms.run_multiagent_mappo',
+               '--num-timesteps', '2000000', '--rollout-steps', '2048', '--epochs', '5',
+               '--minibatch-steps', '1024', '--entropy-coef', '0.01', '--entropy-coef-schedule', 'cosine',
+               '--min-entropy-coef', '0.001', '--learning-rate-schedule', 'cosine',
+               '--learning-rate', '0.0003', '--min-learning-rate', '0.00001',
+               '--seed', '1', '--capture-bonus', '1', '--replay-mode', 'none',
+               '--eval-interval', '100000', '--eval-episodes', '20', '--eval-seed', '10000',
+               '--checkpoint-interval', '50000', '--test-interval', '200000',
+               '--test-episodes', '200', '--test-seed', '30000',
+               '--test-workers', str(workers), '--log-dir', str(parent)]
     jobs.append(dict(id='fresh_2m', kind='train', command=command, run_parent=str(parent),
                      target_step=2000000, test_interval=200000))
     return jobs
 
 
 def preflight(root):
-    if not (root / '.venv/python.exe').is_file():
-        raise ValueError('Missing .venv/python.exe')
-    if not shutil.which('powershell.exe') or not (root / 'scripts/train_mappo_long.ps1').is_file():
-        raise ValueError('Missing PowerShell or the fresh-training script.')
     for run, step in [('20261201_191914_301097_200000steps', 1454720),
                       ('20261202_195030_975141_500000steps', 1804928),
                       ('20261202_195030_975141_500000steps', 1954720)]:
@@ -180,7 +179,7 @@ def prepare_job_command(job, task, root, directory):
             return None
         # Training already completed; resume its post-training evaluation only.
         output = run / 'test' / 'validation_200_seed30000_retry{}'.format(attempt)
-        command = [str(root / '.venv/python.exe'), '-u', '-m', 'deep_rl_for_swarms.mappo_tools',
+        command = [sys.executable, '-u', '-m', 'deep_rl_for_swarms.mappo_tools',
                    'test-all', str(run), '--test-seed', '30000', '--test-episodes', '200',
                    '--test-interval', str(job['test_interval']), '--workers', str(task['workers']),
                    '--output-dir', str(output)]
@@ -322,8 +321,8 @@ def main(argv=None):
             state = dict(version=1, repository=str(root), workers=8 if args.workers is None else args.workers,
                          log_directory=str(root / 'logs' / ('mappo_experiments_' + stamp)),
                          tasks={name: dict(status='pending', attempts=0) for name in TASK_IDS})
-        if not 1 <= state['workers'] <= 61:
-            raise ValueError('workers must be between 1 and 61 on Windows.')
+        if state['workers'] < 1 or (os.name == 'nt' and state['workers'] > 61):
+            raise ValueError('workers must be positive (at most 61 on Windows).')
         print('Suite directory: {}'.format(directory), flush=True)
         if args.dry_run:
             for job in build_plan(root, directory, state['workers']):
@@ -331,7 +330,8 @@ def main(argv=None):
                 task['attempts'] += 1
                 command = None if task['status'] == 'complete' else prepare_job_command(job, task, root, directory)
                 print('\n{} [{}]\n{}'.format(job['id'], state['tasks'][job['id']]['status'],
-                      '& ' + ' '.join("'" + arg.replace("'", "''") + "'" for arg in command)
+                      (('& ' + ' '.join("'" + arg.replace("'", "''") + "'" for arg in command))
+                       if os.name == 'nt' else ' '.join(shlex.quote(arg) for arg in command))
                       if command is not None else 'Already complete; no command needed.'))
             print('\nTests write separate reports under this suite; existing matching reports are reused. No tasks executed.')
             return 0
