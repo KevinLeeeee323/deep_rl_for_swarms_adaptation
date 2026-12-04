@@ -8,12 +8,14 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import contextmanager
 import multiprocessing
 import os
+import sys
 import time
 
 
 def evaluation_workers(workers=None):
     if workers is None:
-        return min(8, os.cpu_count() or 1)
+        available = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
+        return min(32 if sys.platform.startswith('linux') else 8, available)
     if not isinstance(workers, int) or isinstance(workers, bool) or workers < 1:
         raise ValueError('Evaluation workers must be a positive integer.')
     if os.name == 'nt' and workers > 61:

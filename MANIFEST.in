@@ -1,1 +1,2 @@
 include requirements-linux.txt
+include requirements-linux-gpu.txt

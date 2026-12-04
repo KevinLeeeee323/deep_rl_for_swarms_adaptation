@@ -9,6 +9,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+from deep_rl_for_swarms.mappo_eval_pool import evaluation_workers
 
 
 TASK_IDS = ['A', 'C', 'D', 'test_1804928', 'test_1954720', 'fresh_2m']
@@ -300,7 +301,7 @@ def execute_suite(root, directory, state, baseline, runner=run_command):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--workers', type=int, help='Evaluation processes (default: 8; inherited on resume).')
+    parser.add_argument('--workers', type=int, help='Evaluation processes (default: up to 32 on Linux, 8 elsewhere; inherited on resume).')
     parser.add_argument('--resume', help='Existing experiment-suite directory containing state.json.')
     parser.add_argument('--dry-run', action='store_true', help='Validate inputs and print all six commands without executing.')
     args = parser.parse_args(argv)
@@ -318,7 +319,7 @@ def main(argv=None):
         else:
             stamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
             directory = root / 'runs/experiment_suites' / stamp
-            state = dict(version=1, repository=str(root), workers=8 if args.workers is None else args.workers,
+            state = dict(version=1, repository=str(root), workers=evaluation_workers(args.workers),
                          log_directory=str(root / 'logs' / ('mappo_experiments_' + stamp)),
                          tasks={name: dict(status='pending', attempts=0) for name in TASK_IDS})
         if state['workers'] < 1 or (os.name == 'nt' and state['workers'] > 61):

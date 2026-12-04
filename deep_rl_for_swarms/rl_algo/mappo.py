@@ -16,17 +16,7 @@ from deep_rl_for_swarms.mappo_diagnostics import policy_update_metrics
 from deep_rl_for_swarms.mappo_replay import (
     RecentRolloutReplay, RolloutBatch, replay_minibatches, validate_replay)
 
-
-def _global_state(env):
-    poses = env.world.agent_states[:, :3]
-    velocities = np.vstack([agent.state.p_vel for agent in env.agents])
-    state = np.column_stack((poses[:, :2] / env.world_size,
-                             np.sin(poses[:, 2]), np.cos(poses[:, 2]),
-                             velocities))
-    prey_state = np.empty(0)
-    if env.world.landmark_states is not None:
-        prey_state = (env.world.landmark_states / env.world_size).ravel()
-    return np.concatenate((state.ravel(), prey_state, [env.timestep / env.timestep_limit]))
+from deep_rl_for_swarms.mappo_sampling import global_state as _global_state, trajectory_advantages
 
 
 def _advantages(rewards, values, dones, bootstrap, gamma, lam):
@@ -82,7 +72,7 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
           resume_checkpoint=None, initial_timesteps=0, checkpoint_interval=50_000,
           learning_rate_schedule='constant', min_learning_rate=0.0,
           replay_mode='none', replay_max_batches=2, replay_max_divergence=0.1,
-          entropy_coef_schedule='constant', min_entropy_coef=0.0):
+          entropy_coef_schedule='constant', min_entropy_coef=0.0, num_envs=1, sampler=None):
     validate_learning_rate(learning_rate, learning_rate_schedule, min_learning_rate)
     validate_entropy_coef(entropy_coef, entropy_coef_schedule, min_entropy_coef)
     validate_replay(replay_mode, replay_max_batches, replay_max_divergence)
@@ -94,6 +84,10 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
         raise ValueError('Additional timesteps must be positive and initial timesteps nonnegative.')
     if initial_timesteps and resume_checkpoint is None:
         raise ValueError('Initial timesteps require a checkpoint to restore.')
+    if num_envs < 1 or num_envs > rollout_steps:
+        raise ValueError('num_envs must be between 1 and rollout_steps.')
+    if num_envs > 1 and (sampler is None or sampler.num_envs != num_envs):
+        raise ValueError('Parallel training requires a matching environment sampler.')
     start_time = time.perf_counter()
     observations = env.reset()
     obs_input = tf.placeholder(tf.float32, (None,) + env.observation_space.shape, name='observations')
@@ -179,29 +173,40 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
         rollout = []
         completed_returns = []
         completed_lengths = []
-        for _ in range(count):
-            state = _global_state(env)
-            actions, logp, value = session.run(
-                [sample, sample_logp, values],
-                {obs_input: observations, state_input: [state]})
-            next_obs, rewards, done, _ = env.step(actions)
-            reward = float(np.mean(rewards))
-            rollout.append((observations, state, actions, logp, value[0], reward, done))
-            observations = next_obs
-            episode_return += reward
-            episode_length += 1
-            if done:
-                completed_returns.append(episode_return)
-                completed_lengths.append(episode_length)
-                observations = env.reset()
-                episode_return = 0.0
-                episode_length = 0
+        if sampler is None:
+            for _ in range(count):
+                state = _global_state(env)
+                actions, logp, value = session.run(
+                    [sample, sample_logp, values],
+                    {obs_input: observations, state_input: [state]})
+                next_obs, rewards, done, _ = env.step(actions)
+                reward = float(np.mean(rewards))
+                rollout.append((observations, state, actions, logp, value[0], reward, done))
+                observations = next_obs
+                episode_return += reward
+                episode_length += 1
+                if done:
+                    completed_returns.append(episode_return)
+                    completed_lengths.append(episode_length)
+                    observations = env.reset()
+                    episode_return = 0.0
+                    episode_length = 0
 
-        obs, states, actions, logp, old_values, rewards, dones = (
-            np.asarray(column, dtype=np.float32) for column in zip(*rollout))
-        bootstrap = 0.0 if dones[-1] else session.run(
-            values, {state_input: [_global_state(env)]})[0]
-        advantages = _advantages(rewards, old_values, dones, bootstrap, gamma, lam)
+            obs, states, actions, logp, old_values, rewards, dones = (
+                np.asarray(column, dtype=np.float32) for column in zip(*rollout))
+            bootstrap = 0.0 if dones[-1] else session.run(
+                values, {state_input: [_global_state(env)]})[0]
+            advantages = _advantages(rewards, old_values, dones, bootstrap, gamma, lam)
+        else:
+            def act(batch_obs, batch_states):
+                return session.run([sample, sample_logp, values],
+                                   {obs_input: batch_obs, state_input: batch_states})
+            arrays, env_ids, completed_returns, completed_lengths = sampler.collect(count, act)
+            obs, states, actions, logp, old_values, rewards, dones = arrays
+            bootstraps = session.run(values, {state_input: sampler.states})
+            advantages = trajectory_advantages(rewards, old_values, dones, bootstraps,
+                                                env_ids, gamma, lam)
+            observations = sampler.observations[0]
         returns = advantages + old_values
         # Keep the newly collected rollout separate from optional replay. Reading
         # these tensors after training consumes no policy samples or RNG state.

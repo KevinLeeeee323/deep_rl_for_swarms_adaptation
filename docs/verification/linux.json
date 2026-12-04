@@ -47,9 +47,9 @@
     "windows_path_restore": "A real TensorFlow 1 checkpoint generated on Linux was copied, given Windows absolute/backslash paths and restored; every saved model/Adam variable matched the continuation baseline.",
     "parallel_evaluation": "Serial and spawn process results match in the integration suite.",
     "limitations": [
-      "Initial 50-test verification used Linux-generated checkpoints with simulated Windows paths. Imported historical Windows weights have not yet been restored for Linux training or evaluation.",
+      "Initial verification used Linux-generated checkpoints with simulated Windows paths. Follow-up server-performance.json validates an imported Windows checkpoint on the physical GPU and back in the original CPU environment.",
       "Full six-stage historical experiment suite was not rerun.",
-      "CPU MAPPO only; TRPO/MPI and GPU were not validated."
+      "Initial verification covered CPU MAPPO only; GPU follow-up is recorded separately. TRPO/MPI remains unverified."
     ],
     "logs_and_smoke_runs": "Local files under ignored logs/ and runs/; not included in the commit."
   },
@@ -90,6 +90,8 @@
       "log": "logs/mappo_linux_archive_preflight.log",
       "scope": "Read-only validation of the imported source checkpoints, B report, baseline report and scenario protocol; prints all six commands without executing tasks."
     },
-    "historical_results_reevaluated_on_linux": false
-  }
+    "historical_results_reevaluated_on_linux": true,
+    "reevaluation_scope": "Only the 1454720 baseline was reevaluated for process-count benchmarking on shared seed30000 scenarios; this is not an archive-wide model reranking."
+  },
+  "follow_up_validation": "docs/verification/server-performance.json"
 }

@@ -18,7 +18,8 @@ https://github.com/openai/multiagent-particle-envs/
 
 支持 Linux x86_64、Python 3.7.16、TensorFlow 1.15.5 的 CPU 运行。
 继续使用 TensorFlow 1 的图和变量命名，以恢复原来的 actor、critic 和 Adam 状态。
-项目依赖 `tf.contrib`，不能直接使用系统 Python 3.8+ 或 TensorFlow 2。
+CPU 依赖清单用于 Python 3.7；下文的 GPU 环境采用专用 Python 3.8 构建。
+两种环境都保留 TensorFlow 1 的 `tf.contrib` 接口。
 依赖版本见 [`requirements-linux.txt`](requirements-linux.txt)，完整验证环境另存为
 [`requirements-linux.lock.txt`](requirements-linux.lock.txt)。
 
@@ -48,11 +49,13 @@ bash scripts/train_mappo_long.sh --num-timesteps 2000000 --minibatch-steps 1024 
   --entropy-coef 0.01 --entropy-coef-schedule cosine --min-entropy-coef 0.001
 ```
 
-脚本默认与原 Windows 长训练脚本一致：1024 万环境步，种子 1，
+除自动评测进程数外，脚本默认与原 Windows 长训练脚本一致：1024 万环境步，种子 1，
 rollout/minibatch/epochs 为 2048/64/5，学习率余弦下降 `3e-4 → 1e-5`，
 熵系数固定 0.001、奖金 1、关闭回放；每 10 万步监控、5 万步保存，
 训练后按 20 万步间隔复评。脚本后的 Python 参数覆盖相应默认值，
 `--no-test` 跳过训练后的批量复评，`--help` 查看参数。
+Linux 自动评测默认最多 32 个进程，并受当前进程的 CPU affinity 限制；
+Windows 默认仍最多 8 个。`--test-workers` / `--workers` 可显式覆盖。
 
 两个 `.sh` 入口默认使用仓库 `.venv/bin/python`，可通过 `MAPPO_PYTHON` 指定其他环境。
 从其他目录调用也会先切换到仓库根目录。脚本设置无桌面绘图 `MPLBACKEND=Agg`、
@@ -128,10 +131,126 @@ MPLBACKEND=Agg ./.venv/bin/python -m unittest discover -s tests -p 'test_mappo*.
 具体验证范围见 [`docs/verification/linux.json`](docs/verification/linux.json)。
 上述 50 项测试是在 Windows 资料复制到本机之前执行的，迁移测试当时使用
 真实生成的 TensorFlow 1 检查点与模拟的 Windows 配置路径。
-目前历史权重和报告已在本机 `runs/` 中，且六阶段编排的输入预检已通过；
-尚未使用这些历史权重在 Linux 上重新训练或复评，完整六阶段实验也未重新运行。
+历史权重和报告已在本机 `runs/` 中，且六阶段编排的输入预检已通过。
+此后已使用 `1454720` 完成 CPU/GPU 兼容性短续训和性能测量，并在相同场景上测量评测进程数；
+这些验证见下文，完整六阶段实验未重新运行，历史模型排名未批量更新。
 以下后续章节中的 PowerShell 命令保留作为 Windows 用法参考；Linux 使用
 `./.venv/bin/python`、`/` 路径分隔符和上述 `.sh` 入口，Python 参数含义相同。
+
+## GPU 环境与同步并行采样
+
+CPU 环境 `.venv` 与 GPU 环境 `.venv-gpu` 分开安装。后者使用 Python 3.8.20、
+NVIDIA TensorFlow `1.15.5+nv22.12` 和 CUDA 11 运行库，保留原有 TensorFlow 1 图与变量命名。
+NVIDIA 的构建支持 Ampere 显卡，发布说明见 [NVIDIA TensorFlow Wheel](https://docs.nvidia.com/deeplearning/frameworks/tensorflow-wheel-release-notes/tf-wheel-rel.html)。
+模型及 Adam 检查点可跨环境恢复；两套环境的 NumPy/SciPy 版本不同，GPU 浮点运算顺序也可能不同，
+兼容不表示随机轨迹或更新结果逐位相同。
+2026-12-04 已完成核对：原 CPU 环境及新 GPU 环境各通过 **55 项测试**；
+完整测试套件在两套环境中都使用 CPU，另以真实 GPU 完成兼容性续训与吞吐测试。
+旧检查点的 **41 个模型/Adam 变量**在 GPU 续训基线中逐项恢复一致，
+固定输入下 actor/critic 的 CPU–GPU 最大绝对差分别约为 `9.54e-7` / `1.91e-6`。
+GPU 完成 8 步双环境续训后保存的模型，也已由原 CPU 环境读回并核对输出。
+原始权重未改写，完整记录见 [`server-performance.json`](docs/verification/server-performance.json)。
+
+### 安装与选择设备
+
+```bash
+NVIDIA_TENSORRT_DISABLE_INTERNAL_PIP=1 conda env create --prefix ./.venv-gpu --file environment-linux-gpu.yml
+./.venv-gpu/bin/python -m pip install --no-deps -e .
+./.venv-gpu/bin/python -m pip check
+```
+
+完整依赖锁定在 `requirements-linux-gpu.lock.txt`。GPU 依赖安装在环境内，不替换系统驱动。
+两套环境使用同一份仓库代码，包的依赖元数据按 Python 版本选择对应的依赖。
+
+```bash
+# CPU，默认单环境采样。
+bash scripts/train_mappo_long.sh --dry-run
+
+# 单张 GPU，显式启用 8 个 CPU 环境进程；先查看命令。
+bash scripts/train_mappo_gpu.sh --num-envs 8 --dry-run
+
+# 在第二张 GPU 上启动训练；其余超参数与相应 CPU 命令相同。
+CUDA_VISIBLE_DEVICES=1 bash scripts/train_mappo_gpu.sh --num-envs 8 --num-timesteps 500000
+
+# 从已有 Windows/CPU 检查点同步续训。
+./.venv-gpu/bin/python -m deep_rl_for_swarms.mappo_tools resume \
+  runs/20261201_191914_301097_200000steps/1454720 \
+  --additional-timesteps 500000 --device gpu --num-envs 8 \
+  --learning-rate 5e-5 --learning-rate-schedule cosine --min-learning-rate 1e-5 \
+  --test-workers 32 --note "GPU，同步8环境采样，集中更新"
+```
+
+Python 入口的新参数 `--device cpu|gpu` 默认为 `cpu`，`--num-envs` 默认为 `1`。
+GPU 请求会检查 TensorFlow 的 CUDA 构建及设备可用性，失败时报错。
+GPU shell 入口默认使用第一张可见 GPU、允许显存按需增长，并关闭 TF32，使用 float32。
+此实现为单个 learner 使用一张 GPU；两张卡可分别运行独立实验，不自动进行双卡梯度同步。
+批量评测继续使用 CPU 多进程。
+
+### 与 Windows 版本一致的同步更新语义
+
+每轮采样期间参数固定，所有环境使用主进程同一版 actor/critic。
+主进程批量推理动作，环境进程只负责环境步进；所有本轮采样结束后，才执行 PPO/Adam 更新。
+采样与参数更新没有重叠，环境进程不计算梯度、不更新参数，也不使用滞后的本地策略副本。
+
+`rollout_steps` 始终表示**本轮所有环境合计的交互步数**，总训练预算也使用这个口径。
+例如 `rollout_steps=2048, num_envs=8` 时，每个环境约收集 256 步，然后合并为 2048 步。
+每个环境独立计算 GAE，终止处截断、rollout 边界使用该环境的 critic bootstrap；
+合并后统一归一化优势，再走与串行模式共用的 PPO、梯度裁剪和 Adam 更新代码。
+保持 `minibatch_steps=64, epochs=5` 时，完整 rollout 仍执行 **160 次更新**，每条样本使用 5 次。
+最后不足一轮的数据按实际总步数采集，不因环境数而多计或补齐训练步数。
+
+这些约定保持同步 MAPPO 的更新方式。多环境会改变轨迹组成、每条 GAE 片段的长度和随机流，
+因此仍需比较训练效果；默认单环境路径保留原来的采样流程。
+续训默认继承来源配置中的 `num_envs`，旧配置按 `1` 处理；设备由当前命令指定。
+`config.json` 记录环境数量、种子、设备和同步协议，累计步数及旧检查点变量不变。
+
+### 本机训练吞吐实测
+
+以下每项测试两次，每次从同一个 `1454720` 检查点追加 8192 步，排除第一轮 2048 步预热、
+监控评测和模型保存，保留真实采样、GAE、PPO 和诊断计算。吞吐使用两次测试的总步数除以总耗时。
+
+| 环境与设备 | 并行环境数 | minibatch_steps | 环境步/秒 |
+| --- | ---: | ---: | ---: |
+| 原 CPU 环境 | 1 | 64 | 381 |
+| NVIDIA 环境，CPU | 8 | 64 | 807 |
+| NVIDIA 环境，GPU | 1 | 64 | 311 |
+| NVIDIA 环境，GPU | 8 | 64 | **1307** |
+| NVIDIA 环境，CPU | 8 | 1024 | 443 |
+| NVIDIA 环境，GPU | 8 | 1024 | **1515** |
+
+在同一套 NVIDIA 环境内，8 环境采样下，GPU 在两个 minibatch 配置中分别约为 CPU 的
+**1.62 倍、3.42 倍**。单环境直接切换到 GPU 的测试速度低于原 CPU 配置，批量推理与并行采样
+对发挥 GPU 作用很重要。因此需要加速时可显式尝试 `--device gpu --num-envs 8`。
+这些是短时吞吐结果，个别 CPU 测量有波动；增大 minibatch 或改变环境数的训练效果需另做对照。
+默认仍为 CPU、单环境，保留 Windows 串行基线；本次没有启动长期正式训练。
+
+### 本机评测进程数实测
+
+同一个 `1454720` 模型、相同 seed30000 场景，各测试两次，耗时包含进程启动和退出：
+
+| 评测进程数 | 96 场景平均耗时 | 200 场景平均耗时 |
+| ---: | ---: | ---: |
+| 4 | 37.02 秒 | — |
+| 8 | 21.30 秒 | 42.44 秒 |
+| 16 | 13.34 秒 | 25.09 秒 |
+| 32 | **12.09 秒** | **19.20 秒** |
+| 64 | 18.42 秒 | — |
+
+各进程数的逐场景结果完全一致。服务器空闲时，32 个评测进程约为 8 个的 2.2 倍速度；
+64 个进程的启动和调度成本更高。因此这台 Linux 服务器默认采用 32 个，
+同时运行多个实验时可显式降低，避免多个评测池争用 CPU 和内存。
+
+可重新测试当前机器，输出必须指定新的文件名，历史报告和权重不会被覆盖：
+
+```bash
+./.venv/bin/python scripts/benchmark_mappo_evaluation.py \
+  runs/20261201_191914_301097_200000steps/1454720 \
+  --workers 8 16 32 --episodes 200 --repeats 2 --output logs/eval_benchmark_new.json
+```
+
+训练速度测试可使用 `scripts/benchmark_mappo_training.py`，显式指定 `--device`、
+`--num-envs`、`--minibatch-steps`、`--output`。它使用真实 rollout 和 PPO 更新，
+跳过监控评测和模型保存，并排除第一轮预热；仅用于吞吐测量，不产生可选优的新策略结果。
 
 ## 项目结构与用途
 
@@ -144,6 +263,7 @@ deep_rl_for_swarms/
   mappo_tools.py                   # 续训、单模型测试和 test-all 批量筛选
   mappo_eval_pool.py               # CPU 多进程场景评测，进程独享环境与策略会话
   mappo_replay.py                  # 可选的近期 rollout 回放、策略变化筛选和批次划分
+  mappo_sampling.py                # 可选的同步多进程环境采样，主进程统一推理与更新
   rl_algo/
     trpo_mpi/                     # 支持 MPI 多进程的 TRPO 算法
     mappo.py                      # MAPPO 训练、集中式 critic 和模型筛选

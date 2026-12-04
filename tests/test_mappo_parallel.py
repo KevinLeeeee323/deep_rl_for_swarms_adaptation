@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -112,7 +113,8 @@ class ParallelEvaluationTests(unittest.TestCase):
 
     def test_worker_counts_are_validated_and_resume_option_reaches_training(self):
         from deep_rl_for_swarms.mappo_tools import resolve_checkpoint, resume_training, test_all_checkpoints
-        self.assertEqual(evaluation_workers(), min(8, os.cpu_count() or 1))
+        available = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
+        self.assertEqual(evaluation_workers(), min(32 if sys.platform.startswith('linux') else 8, available))
         for invalid in (0, -1, 1.5, True):
             with self.assertRaises(ValueError):
                 evaluation_workers(invalid)

@@ -5,6 +5,7 @@ import inspect
 import json
 import os
 import platform
+from contextlib import ExitStack
 
 import numpy as np
 
@@ -16,7 +17,7 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
           learning_rate=3e-4, learning_rate_schedule='constant', min_learning_rate=0.0,
           replay_mode='none', replay_max_batches=2, replay_max_divergence=0.1,
           entropy_coef=0.01, test_interval=0,
-          entropy_coef_schedule='constant', min_entropy_coef=0.0):
+          entropy_coef_schedule='constant', min_entropy_coef=0.0, num_envs=1, device='cpu'):
     from deep_rl_for_swarms.mappo_eval_pool import evaluation_workers
     from deep_rl_for_swarms.mappo_tools import reward_settings, validate_test_interval
     from deep_rl_for_swarms.mappo_schedules import validate_entropy_coef, validate_learning_rate
@@ -26,8 +27,16 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
     validate_test_interval(test_interval)
     validate_entropy_coef(entropy_coef, entropy_coef_schedule, min_entropy_coef)
     test_workers = evaluation_workers(test_workers)
+    if not isinstance(num_envs, int) or isinstance(num_envs, bool) or not 1 <= num_envs <= rollout_steps:
+        raise ValueError('num_envs must be between 1 and rollout_steps.')
+    if device not in ('cpu', 'gpu'):
+        raise ValueError('device must be cpu or gpu.')
+    if device == 'gpu':
+        os.environ.setdefault('NVIDIA_TF32_OVERRIDE', '0')
     reward = reward_settings(resume['config'] if resume is not None else None, capture_bonus)
     import tensorflow as tf
+    if device == 'gpu' and not tf.test.is_built_with_cuda():
+        raise ValueError('GPU requested but this TensorFlow build has no CUDA support. Use .venv-gpu.')
     from deep_rl_for_swarms.common import logger
     from deep_rl_for_swarms.common import tf_util as U
     from deep_rl_for_swarms.ma_envs.envs.point_envs.pursuit_evasion import PursuitEvasionEnv
@@ -59,7 +68,7 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
             name: parameter.default
             for name, parameter in inspect.signature(mappo.learn).parameters.items()
             if parameter.default is not inspect.Parameter.empty
-            and name not in ('eval_env', 'resume_checkpoint', 'initial_timesteps')
+            and name not in ('eval_env', 'resume_checkpoint', 'initial_timesteps', 'sampler')
         }
         algorithm_settings.update(rollout_steps=rollout_steps, minibatch_steps=minibatch_steps,
                                   epochs=epochs, eval_interval=eval_interval,
@@ -70,7 +79,7 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
                                   min_entropy_coef=min_entropy_coef,
                                   min_learning_rate=min_learning_rate,
                                   replay_mode=replay_mode, replay_max_batches=replay_max_batches,
-                                  replay_max_divergence=replay_max_divergence)
+                                  replay_max_divergence=replay_max_divergence, num_envs=num_envs)
         if resume is not None:
             algorithm_settings.update(resume['training'])
         planned_updates = (num_timesteps + rollout_steps - 1) // rollout_steps
@@ -124,6 +133,17 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
                         'value_loss_coefficient': 0.5,
                         'advantage_normalization_epsilon': 1e-8},
             'optimizer': {'name': 'Adam', 'beta1': 0.9, 'beta2': 0.999, 'epsilon': 1e-8},
+            'sampling_runtime': {
+                'num_envs': num_envs, 'backend': 'spawn_processes' if num_envs > 1 else 'serial',
+                'rollout_steps_scope': 'total environment transitions across all environments',
+                'per_env_steps_per_full_rollout': {'minimum': rollout_steps // num_envs,
+                                                   'maximum': (rollout_steps + num_envs - 1) // num_envs},
+                'inference': 'one parent session; batch all active environments',
+                'updates': 'synchronous centralized PPO/Adam; no worker gradients',
+                'policy_version': 'frozen during all rollout collection; update only after every active environment returns',
+                'sampling_update_overlap': False,
+                'gae': 'independent per environment; bootstrap partial trajectories',
+                'worker_seeds': [(seed + i) % 2**32 for i in range(num_envs)] if num_envs > 1 else [seed]},
             'test': {'enabled': test, 'purpose': 'checkpoint_selection',
                      'episodes': test_episodes, 'seed': test_seed,
                      'scenarios_path': str(suite_path) if suite_path is not None else None,
@@ -140,7 +160,9 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
                                   'selected_alias': 'best_post_training_validation_rank',
                                   'eval_actions': 'policy_mean'},
             'runtime': {'python': platform.python_version(), 'numpy': np.__version__,
-                        'tensorflow': tf.__version__, 'processes': 1,
+                        'tensorflow': tf.__version__, 'processes': num_envs + 1 if num_envs > 1 else 1,
+                        'device': device, 'tensorflow_cuda_build': tf.test.is_built_with_cuda(),
+                        'nvidia_tf32_override': os.environ.get('NVIDIA_TF32_OVERRIDE'),
                         'tensorflow_intra_op_threads': 1, 'tensorflow_inter_op_threads': 1},
         }
         if resume is not None:
@@ -149,7 +171,17 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
             config['continuation'] = resume['continuation']
         with open(os.path.join(log_dir, 'config.json'), 'w', encoding='utf-8') as output:
             json.dump(config, output, indent=2, ensure_ascii=False, allow_nan=False)
-        with tf.Graph().as_default(), U.single_threaded_session() as session:
+        with ExitStack() as resources, tf.Graph().as_default(), U.make_session(num_cpu=1, device=device) as session:
+            devices = session.list_devices()
+            if device == 'gpu' and not any(d.device_type == 'GPU' for d in devices):
+                raise ValueError('GPU requested but no GPU is available to TensorFlow.')
+            config['runtime']['devices'] = [d.name for d in devices]
+            with open(os.path.join(log_dir, 'config.json'), 'w', encoding='utf-8') as output:
+                json.dump(config, output, indent=2, ensure_ascii=False, allow_nan=False)
+            sampler = None
+            if num_envs > 1:
+                from deep_rl_for_swarms.mappo_sampling import ParallelSampler
+                sampler = resources.enter_context(ParallelSampler(env_settings, reward['capture_bonus'], seed, num_envs))
             tf.set_random_seed(seed)
             with logger.scoped_configure(dir=log_dir, format_strs=['stdout', 'csv']):
                 mappo.learn(
@@ -157,6 +189,7 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
                     eval_env=eval_env,
                     resume_checkpoint=resume['checkpoint'] if resume is not None else None,
                     initial_timesteps=resume['step'] if resume is not None else 0,
+                    sampler=sampler,
                     **algorithm_settings)
         if test:
             from deep_rl_for_swarms.mappo_tools import test_all_checkpoints
@@ -178,6 +211,10 @@ def main():
     parser.add_argument('--minibatch-steps', type=int, default=64)
     parser.add_argument('--epochs', type=int, default=5)
     parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--num-envs', type=int, default=1,
+                        help='Parallel CPU environments; rollout-steps is the combined step budget (default: 1).')
+    parser.add_argument('--device', choices=['cpu', 'gpu'], default='cpu',
+                        help='TensorFlow learner device; GPU requires the separate NVIDIA TF1 environment.')
     parser.add_argument('--eval-interval', type=int, default=50_000,
                         help='Training steps between evaluations, rounded up to an update boundary.')
     parser.add_argument('--eval-episodes', type=int, default=20)
@@ -189,7 +226,7 @@ def main():
     parser.add_argument('--test-episodes', type=int, default=200)
     parser.add_argument('--test-scenarios', help='Reusable JSON validation suite matching the test seed/count.')
     parser.add_argument('--test-workers', type=int,
-                        help='Post-training CPU evaluation processes (default: up to 8); 1 runs serially.')
+                        help='Post-training CPU evaluation processes (default: up to 32 on Linux, 8 elsewhere); 1 runs serially.')
     parser.add_argument('--test-interval', type=int, default=0,
                         help='Post-training candidate spacing in NEW environment steps; 0 tests all saved models. '
                              'Always include earliest/latest checkpoints; does not run large tests during training.')

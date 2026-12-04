@@ -1,0 +1,532 @@
+{
+  "measurements_on": "2026-12-03",
+  "reviewed_on": "2026-12-04",
+  "timezone": "Asia/Shanghai",
+  "branch": "codex/mappo-linux",
+  "parent_commit": "fdeaa32",
+  "hardware": {
+    "cpu": "AMD Ryzen Threadripper PRO 5995WX",
+    "physical_cores": 64,
+    "logical_cpus": 128,
+    "gpu_count": 2,
+    "gpu": "NVIDIA GeForce RTX 3090 Ti",
+    "gpu_memory_mib": 24564,
+    "nvidia_driver": "595.91.07"
+  },
+  "environments": {
+    "cpu": {
+      "path": ".venv",
+      "python": "3.7.16",
+      "tensorflow": "1.15.5",
+      "numpy": "1.18.5"
+    },
+    "gpu": {
+      "path": ".venv-gpu",
+      "python": "3.8.20",
+      "distribution": "nvidia-tensorflow==1.15.5+nv22.12",
+      "tensorflow": "1.15.5",
+      "numpy": "1.21.6",
+      "cudart": "11.8.89",
+      "tensorrt": "8.5.3.1"
+    }
+  },
+  "tests": {
+    "cpu": {
+      "tests": 55,
+      "status": "passed",
+      "log": "logs/mappo_parallel_cpu_tests.log"
+    },
+    "gpu_environment": {
+      "tests": 55,
+      "status": "passed",
+      "execution_device": "cpu",
+      "log": "logs/mappo_gpu_environment_tests.log"
+    },
+    "note": "The full suite was run on CPU in both Python environments. Physical GPU execution was separately verified by the compatibility probe, short synchronous continuation and optimizer partition graphs."
+  },
+  "compatibility": {
+    "cpu_to_gpu": {
+      "tensorflow": "1.15.5",
+      "device": "gpu",
+      "devices": [
+        "/job:localhost/replica:0/task:0/device:CPU:0",
+        "/job:localhost/replica:0/task:0/device:XLA_CPU:0",
+        "/job:localhost/replica:0/task:0/device:XLA_GPU:0",
+        "/job:localhost/replica:0/task:0/device:GPU:0"
+      ],
+      "checkpoint": "runs/20261201_191914_301097_200000steps/1454720/model",
+      "actor_max_abs_error": 9.5367431640625e-07,
+      "critic_max_abs_error": 1.9073486328125e-06,
+      "restored_variables": 41,
+      "exact_baseline_restore": true,
+      "final_checkpoint": "logs/gpu_compatibility_runs/20261203_232637_297501_8steps/1454728/model",
+      "source_checkpoint_unchanged": true
+    },
+    "gpu_to_original_cpu": {
+      "tensorflow": "1.15.5",
+      "device": "cpu",
+      "devices": [
+        "/job:localhost/replica:0/task:0/device:CPU:0",
+        "/job:localhost/replica:0/task:0/device:XLA_CPU:0"
+      ],
+      "checkpoint": "logs/gpu_compatibility_runs/20261203_232637_297501_8steps/1454728/model",
+      "actor_max_abs_error": 9.5367431640625e-07,
+      "critic_max_abs_error": 1.9073486328125e-06,
+      "source_checkpoint_unchanged": true
+    },
+    "final_gpu_read_only_check": {
+      "tensorflow": "1.15.5",
+      "device": "gpu",
+      "devices": [
+        "/job:localhost/replica:0/task:0/device:CPU:0",
+        "/job:localhost/replica:0/task:0/device:XLA_CPU:0",
+        "/job:localhost/replica:0/task:0/device:XLA_GPU:0",
+        "/job:localhost/replica:0/task:0/device:GPU:0"
+      ],
+      "checkpoint": "runs/20261201_191914_301097_200000steps/1454720/model",
+      "actor_max_abs_error": 9.5367431640625e-07,
+      "critic_max_abs_error": 1.9073486328125e-06,
+      "source_checkpoint_unchanged": true
+    }
+  },
+  "synchronous_training": {
+    "default_num_envs": 1,
+    "learner_count": 1,
+    "policy": "All environments collect using the fixed parent policy; no optimizer update until the entire rollout returns.",
+    "worker_role": "Environment stepping only; no TensorFlow policy copies or gradients.",
+    "rollout_steps": "Combined environment transitions, not per-worker steps.",
+    "gae": "Separate recursion per environment, terminal masking and per-environment rollout bootstrap.",
+    "update_rule": "Shared serial/parallel PPO loss, global advantage normalization, minibatches, epochs, gradient clipping and Adam.",
+    "original_example": {
+      "rollout_steps": 2048,
+      "minibatch_steps": 64,
+      "epochs": 5,
+      "optimizer_updates": 160
+    },
+    "caveat": "Parallel trajectories, shorter per-environment GAE fragments and random streams differ; identical convergence or bitwise equivalence is not claimed."
+  },
+  "training_benchmark": {
+    "source_checkpoint": "runs/20261201_191914_301097_200000steps/1454720/model",
+    "method": "8192 real environment transitions per trial; discard first 2048 for warmup; use total remaining transitions / total elapsed time across both trials. Monitoring and checkpoint writes are stubbed; these are throughput tests, not policy-quality results.",
+    "cpu_threading": "TensorFlow intra/inter-op and numerical libraries use one thread; environment stepping can use multiple processes.",
+    "results": [
+      {
+        "source_file": "logs/training_cpu_env16_batch64.json",
+        "device": "cpu",
+        "num_envs": 16,
+        "minibatch_steps": 64,
+        "repeats": 2,
+        "aggregate_steps_per_second": 883.2916132533608,
+        "trial_steps_per_second": [
+          842.6083123312461,
+          928.1028088049519
+        ],
+        "runtime": {
+          "python": "3.7.16",
+          "numpy": "1.18.5",
+          "tensorflow": "1.15.5",
+          "processes": 17,
+          "device": "cpu",
+          "tensorflow_cuda_build": false,
+          "tensorflow_intra_op_threads": 1,
+          "tensorflow_inter_op_threads": 1,
+          "devices": [
+            "/job:localhost/replica:0/task:0/device:CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_CPU:0"
+          ]
+        },
+        "optimizer_devices": [],
+        "source_checkpoint_unchanged": true
+      },
+      {
+        "source_file": "logs/training_cpu_env1_batch64.json",
+        "device": "cpu",
+        "num_envs": 1,
+        "minibatch_steps": 64,
+        "repeats": 2,
+        "aggregate_steps_per_second": 381.2437481534268,
+        "trial_steps_per_second": [
+          379.7228819119272,
+          382.7768461336729
+        ],
+        "runtime": {
+          "python": "3.7.16",
+          "numpy": "1.18.5",
+          "tensorflow": "1.15.5",
+          "processes": 1,
+          "device": "cpu",
+          "tensorflow_cuda_build": false,
+          "tensorflow_intra_op_threads": 1,
+          "tensorflow_inter_op_threads": 1,
+          "devices": [
+            "/job:localhost/replica:0/task:0/device:CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_CPU:0"
+          ]
+        },
+        "optimizer_devices": [],
+        "source_checkpoint_unchanged": true
+      },
+      {
+        "source_file": "logs/training_cpu_env4_batch64.json",
+        "device": "cpu",
+        "num_envs": 4,
+        "minibatch_steps": 64,
+        "repeats": 2,
+        "aggregate_steps_per_second": 636.7718024015765,
+        "trial_steps_per_second": [
+          521.8153649299784,
+          816.6892453927757
+        ],
+        "runtime": {
+          "python": "3.7.16",
+          "numpy": "1.18.5",
+          "tensorflow": "1.15.5",
+          "processes": 5,
+          "device": "cpu",
+          "tensorflow_cuda_build": false,
+          "tensorflow_intra_op_threads": 1,
+          "tensorflow_inter_op_threads": 1,
+          "devices": [
+            "/job:localhost/replica:0/task:0/device:CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_CPU:0"
+          ]
+        },
+        "optimizer_devices": [],
+        "source_checkpoint_unchanged": true
+      },
+      {
+        "source_file": "logs/training_cpu_env8_batch64.json",
+        "device": "cpu",
+        "num_envs": 8,
+        "minibatch_steps": 64,
+        "repeats": 2,
+        "aggregate_steps_per_second": 748.9529217599152,
+        "trial_steps_per_second": [
+          599.9163385615225,
+          996.5164530736091
+        ],
+        "runtime": {
+          "python": "3.7.16",
+          "numpy": "1.18.5",
+          "tensorflow": "1.15.5",
+          "processes": 9,
+          "device": "cpu",
+          "tensorflow_cuda_build": false,
+          "tensorflow_intra_op_threads": 1,
+          "tensorflow_inter_op_threads": 1,
+          "devices": [
+            "/job:localhost/replica:0/task:0/device:CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_CPU:0"
+          ]
+        },
+        "optimizer_devices": [],
+        "source_checkpoint_unchanged": true
+      },
+      {
+        "source_file": "logs/training_gpu_env1_batch64.json",
+        "device": "gpu",
+        "num_envs": 1,
+        "minibatch_steps": 64,
+        "repeats": 2,
+        "aggregate_steps_per_second": 310.62255811182337,
+        "trial_steps_per_second": [
+          312.24410881567036,
+          309.0177625170837
+        ],
+        "runtime": {
+          "python": "3.8.20",
+          "numpy": "1.21.6",
+          "tensorflow": "1.15.5",
+          "processes": 1,
+          "device": "gpu",
+          "tensorflow_cuda_build": true,
+          "nvidia_tf32_override": "0",
+          "tensorflow_intra_op_threads": 1,
+          "tensorflow_inter_op_threads": 1,
+          "devices": [
+            "/job:localhost/replica:0/task:0/device:CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_GPU:0",
+            "/job:localhost/replica:0/task:0/device:GPU:0"
+          ]
+        },
+        "optimizer_devices": [
+          "/job:localhost/replica:0/task:0/device:GPU:0"
+        ],
+        "source_checkpoint_unchanged": true
+      },
+      {
+        "source_file": "logs/training_gpu_env8_batch1024.json",
+        "device": "gpu",
+        "num_envs": 8,
+        "minibatch_steps": 1024,
+        "repeats": 2,
+        "aggregate_steps_per_second": 1515.3272594293976,
+        "trial_steps_per_second": [
+          1511.7099250449874,
+          1518.9619470030345
+        ],
+        "runtime": {
+          "python": "3.8.20",
+          "numpy": "1.21.6",
+          "tensorflow": "1.15.5",
+          "processes": 9,
+          "device": "gpu",
+          "tensorflow_cuda_build": true,
+          "nvidia_tf32_override": "0",
+          "tensorflow_intra_op_threads": 1,
+          "tensorflow_inter_op_threads": 1,
+          "devices": [
+            "/job:localhost/replica:0/task:0/device:CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_GPU:0",
+            "/job:localhost/replica:0/task:0/device:GPU:0"
+          ]
+        },
+        "optimizer_devices": [
+          "/job:localhost/replica:0/task:0/device:GPU:0"
+        ],
+        "source_checkpoint_unchanged": true
+      },
+      {
+        "source_file": "logs/training_gpu_env8_batch64.json",
+        "device": "gpu",
+        "num_envs": 8,
+        "minibatch_steps": 64,
+        "repeats": 2,
+        "aggregate_steps_per_second": 1307.3110040912466,
+        "trial_steps_per_second": [
+          1302.483279408705,
+          1312.174650364114
+        ],
+        "runtime": {
+          "python": "3.8.20",
+          "numpy": "1.21.6",
+          "tensorflow": "1.15.5",
+          "processes": 9,
+          "device": "gpu",
+          "tensorflow_cuda_build": true,
+          "nvidia_tf32_override": "0",
+          "tensorflow_intra_op_threads": 1,
+          "tensorflow_inter_op_threads": 1,
+          "devices": [
+            "/job:localhost/replica:0/task:0/device:CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_GPU:0",
+            "/job:localhost/replica:0/task:0/device:GPU:0"
+          ]
+        },
+        "optimizer_devices": [
+          "/job:localhost/replica:0/task:0/device:GPU:0"
+        ],
+        "source_checkpoint_unchanged": true
+      },
+      {
+        "source_file": "logs/training_nvidia_cpu_env8_batch1024.json",
+        "device": "cpu",
+        "num_envs": 8,
+        "minibatch_steps": 1024,
+        "repeats": 2,
+        "aggregate_steps_per_second": 442.7856597875125,
+        "trial_steps_per_second": [
+          440.3100421117089,
+          445.28927289964855
+        ],
+        "runtime": {
+          "python": "3.8.20",
+          "numpy": "1.21.6",
+          "tensorflow": "1.15.5",
+          "processes": 9,
+          "device": "cpu",
+          "tensorflow_cuda_build": true,
+          "nvidia_tf32_override": "0",
+          "tensorflow_intra_op_threads": 1,
+          "tensorflow_inter_op_threads": 1,
+          "devices": [
+            "/job:localhost/replica:0/task:0/device:CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_CPU:0"
+          ]
+        },
+        "optimizer_devices": [
+          "/job:localhost/replica:0/task:0/device:CPU:0"
+        ],
+        "source_checkpoint_unchanged": true
+      },
+      {
+        "source_file": "logs/training_nvidia_cpu_env8_batch64.json",
+        "device": "cpu",
+        "num_envs": 8,
+        "minibatch_steps": 64,
+        "repeats": 2,
+        "aggregate_steps_per_second": 806.5950598107638,
+        "trial_steps_per_second": [
+          758.8519399795275,
+          860.7490282396717
+        ],
+        "runtime": {
+          "python": "3.8.20",
+          "numpy": "1.21.6",
+          "tensorflow": "1.15.5",
+          "processes": 9,
+          "device": "cpu",
+          "tensorflow_cuda_build": true,
+          "nvidia_tf32_override": "0",
+          "tensorflow_intra_op_threads": 1,
+          "tensorflow_inter_op_threads": 1,
+          "devices": [
+            "/job:localhost/replica:0/task:0/device:CPU:0",
+            "/job:localhost/replica:0/task:0/device:XLA_CPU:0"
+          ]
+        },
+        "optimizer_devices": [
+          "/job:localhost/replica:0/task:0/device:CPU:0"
+        ],
+        "source_checkpoint_unchanged": true
+      }
+    ]
+  },
+  "evaluation_benchmark": {
+    "method": "Same historical checkpoint and seed30000 scenarios. Wall time includes worker startup and teardown. Reverse process-count order on the second pass. Compare SHA-256 of the complete ordered per-scenario results.",
+    "results": [
+      {
+        "source_file": "logs/evaluation_process_benchmark.json",
+        "episodes": 96,
+        "workers": 4,
+        "repeats": 2,
+        "seconds": [
+          36.97784579799918,
+          37.06836721699983
+        ],
+        "mean_seconds": 37.023106507499506,
+        "identical_scenario_results": true,
+        "report_sha256": "bbbf0bdbcbb96bf3a44c412c907cd22714ca7a4149a12771e47dc35a30a4e55c"
+      },
+      {
+        "source_file": "logs/evaluation_process_benchmark.json",
+        "episodes": 96,
+        "workers": 8,
+        "repeats": 2,
+        "seconds": [
+          21.549662383000395,
+          21.055137108000054
+        ],
+        "mean_seconds": 21.302399745500225,
+        "identical_scenario_results": true,
+        "report_sha256": "bbbf0bdbcbb96bf3a44c412c907cd22714ca7a4149a12771e47dc35a30a4e55c"
+      },
+      {
+        "source_file": "logs/evaluation_process_benchmark.json",
+        "episodes": 96,
+        "workers": 16,
+        "repeats": 2,
+        "seconds": [
+          13.4269968410008,
+          13.26211689199954
+        ],
+        "mean_seconds": 13.34455686650017,
+        "identical_scenario_results": true,
+        "report_sha256": "bbbf0bdbcbb96bf3a44c412c907cd22714ca7a4149a12771e47dc35a30a4e55c"
+      },
+      {
+        "source_file": "logs/evaluation_process_benchmark.json",
+        "episodes": 96,
+        "workers": 32,
+        "repeats": 2,
+        "seconds": [
+          12.093561060999491,
+          12.08141550000073
+        ],
+        "mean_seconds": 12.08748828050011,
+        "identical_scenario_results": true,
+        "report_sha256": "bbbf0bdbcbb96bf3a44c412c907cd22714ca7a4149a12771e47dc35a30a4e55c"
+      },
+      {
+        "source_file": "logs/evaluation_process_benchmark.json",
+        "episodes": 96,
+        "workers": 64,
+        "repeats": 2,
+        "seconds": [
+          18.676437380000607,
+          18.159633948999726
+        ],
+        "mean_seconds": 18.418035664500167,
+        "identical_scenario_results": true,
+        "report_sha256": "bbbf0bdbcbb96bf3a44c412c907cd22714ca7a4149a12771e47dc35a30a4e55c"
+      },
+      {
+        "source_file": "logs/evaluation_process_benchmark_200.json",
+        "episodes": 200,
+        "workers": 8,
+        "repeats": 2,
+        "seconds": [
+          42.69917627700033,
+          42.17920959999992
+        ],
+        "mean_seconds": 42.43919293850013,
+        "identical_scenario_results": true,
+        "report_sha256": "55c6de3bc35d20059a8d3db9ac154646f44296fcf021311c890ad80a05b0b9f6"
+      },
+      {
+        "source_file": "logs/evaluation_process_benchmark_200.json",
+        "episodes": 200,
+        "workers": 16,
+        "repeats": 2,
+        "seconds": [
+          25.009597412000403,
+          25.16585210700032
+        ],
+        "mean_seconds": 25.08772475950036,
+        "identical_scenario_results": true,
+        "report_sha256": "55c6de3bc35d20059a8d3db9ac154646f44296fcf021311c890ad80a05b0b9f6"
+      },
+      {
+        "source_file": "logs/evaluation_process_benchmark_200.json",
+        "episodes": 200,
+        "workers": 32,
+        "repeats": 2,
+        "seconds": [
+          19.120717753000463,
+          19.27109774300061
+        ],
+        "mean_seconds": 19.195907748000536,
+        "identical_scenario_results": true,
+        "report_sha256": "55c6de3bc35d20059a8d3db9ac154646f44296fcf021311c890ad80a05b0b9f6"
+      }
+    ],
+    "linux_default_max_workers": 32,
+    "windows_default_max_workers": 8,
+    "default_respects_cpu_affinity": true
+  },
+  "limitations": [
+    "Long-run capture performance with parallel sampling was not assessed.",
+    "No asynchronous or multi-GPU distributed learner was implemented.",
+    "TRPO/MPI and TensorBoard/DALI/TensorRT application workflows were not exercised.",
+    "Trials are short and host load can affect throughput. Compare device speed within the same NVIDIA environment to isolate the backend change.",
+    "Raw logs, temporary benchmark runs and local Python environments are ignored by Git."
+  ],
+  "other_checks": [
+    "Both environments: pip check passed",
+    "Python compileall passed",
+    "Bash syntax passed",
+    "README/TrainingLog/LEARN local links exist",
+    "Six-stage suite dry-run passed with Linux default workers",
+    "Source hashes match reviewed files"
+  ],
+  "source_sha256": {
+    "deep_rl_for_swarms/mappo_sampling.py": "cc69cd94cd24b3cdade3c8c895150159bc18ae970b59e85fcbc03e1234d14de1",
+    "deep_rl_for_swarms/rl_algo/mappo.py": "719727452df89555b198fbb58bedb240e2f8053a8bb14465a6667fb4ac4a73da",
+    "deep_rl_for_swarms/run_multiagent_mappo.py": "d2f8b32f089ea492f688de9fb54cd80bc2d92137f63661cd858d4775d5f0de65",
+    "deep_rl_for_swarms/mappo_tools.py": "0200425f500ace20012fc870bce3cb8556fbb68e029661d0b064e3eb3d2bb9a7",
+    "deep_rl_for_swarms/mappo_eval_pool.py": "672d06d8432b9af48c902c650d6b5725d60f3b4c2d2e3aa49af6811e0b718baa",
+    "deep_rl_for_swarms/common/tf_util.py": "9bbd9bdd55ff68fa08666682cc29748f66ddbea59036fa9277c9c3c2451401a8",
+    "requirements-linux-gpu.txt": "d24b70e1b074f256184cb880f6c1d9408b1548e883a6655ce042147e5bde3a26",
+    "requirements-linux-gpu.lock.txt": "e3dd324c31f2786e06dd4e11cba3537f0f2656ed3a1256342e0b030dc7831fd6",
+    "environment-linux-gpu.yml": "de8f1b409640802162d2292753177b0f03103d0ebe3ee8c4a23fd71ccf394003",
+    "setup.py": "37bd2985a6aee233d8038118b303fe914055f348f24edf67084d6dc87a720cc3",
+    "scripts/train_mappo_gpu.sh": "fdcc16ec1aec684894c3139ef5e7c0926533c2a98680069a61528edd41266237",
+    "scripts/train_mappo_long.sh": "698ed91c8ffa3e84642a11f7a62ae2e4eaa0cd4a778a32101a4986def61363b0",
+    "scripts/benchmark_mappo_training.py": "01db5685c69cb3a4f80413de01963b89094fb037c8db3c50ce19040bbcebac47",
+    "scripts/benchmark_mappo_evaluation.py": "da85807e68762b098124c4d44e3e49d3ee4127708342808a921a04961ed97a66",
+    "tests/test_mappo_sampling.py": "ea3a9b8b8d31a2e89292ea92388b363365e5e1118f1cdb06aff6d372215ef61c"
+  }
+}

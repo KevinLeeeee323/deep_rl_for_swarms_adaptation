@@ -48,16 +48,19 @@ def huber_loss(x, delta=1.0):
 # Global session
 # ================================================================
 
-def make_session(num_cpu=None, make_default=False):
-    """Returns a session that will use <num_cpu> CPU's only"""
+def make_session(num_cpu=None, make_default=False, device=None):
+    """Create a session with bounded CPU threads and an optional explicit device."""
     if num_cpu is None:
         num_cpu = int(os.getenv('RCALL_NUM_CPU', multiprocessing.cpu_count()))
     tf_config = tf.ConfigProto(
         inter_op_parallelism_threads=num_cpu,
         intra_op_parallelism_threads=num_cpu,
-        # device_count={'GPU': 0},
+        device_count={'GPU': 0} if device == 'cpu' else {'GPU': 1} if device == 'gpu' else {},
+        allow_soft_placement=device is not None,
         )
     tf_config.gpu_options.allocator_type = 'BFC'
+    if device is not None:
+        tf_config.gpu_options.allow_growth = True
     if make_default:
         return tf.InteractiveSession(config=tf_config)
     else:

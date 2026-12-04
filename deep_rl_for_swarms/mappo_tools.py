@@ -21,7 +21,7 @@ TRAINING_KEYS = ('rollout_steps', 'minibatch_steps', 'epochs', 'gamma', 'lam',
                  'eval_episodes', 'eval_seed', 'checkpoint_interval',
                  'learning_rate_schedule', 'min_learning_rate',
                  'replay_mode', 'replay_max_batches', 'replay_max_divergence',
-                 'entropy_coef_schedule', 'min_entropy_coef')
+                 'entropy_coef_schedule', 'min_entropy_coef', 'num_envs')
 
 
 @contextmanager
@@ -206,6 +206,7 @@ def resume_training(checkpoint, additional_timesteps, model='final', log_dir=Non
     training.setdefault('min_learning_rate', 0.0)
     training.setdefault('entropy_coef_schedule', 'constant')
     training.setdefault('min_entropy_coef', 0.0)
+    training.setdefault('num_envs', 1)
     training.setdefault('replay_mode', 'none')
     training.setdefault('replay_max_batches', 2)
     training.setdefault('replay_max_divergence', 0.1)
@@ -215,7 +216,7 @@ def resume_training(checkpoint, additional_timesteps, model='final', log_dir=Non
                'test_seed': test_config.get('seed', 30_000) if test_config.get('purpose') == 'checkpoint_selection' else 30_000,
                'test_episodes': test_config.get('episodes', 200) if test_config.get('purpose') == 'checkpoint_selection' else 200,
                'test_scenarios': None, 'test_workers': None, 'capture_bonus': None,
-               'test_interval': test_config.get('checkpoint_interval', 0)}
+               'test_interval': test_config.get('checkpoint_interval', 0), 'device': 'cpu'}
     for key, value in overrides.items():
         if value is None:
             continue
@@ -267,7 +268,7 @@ def resume_training(checkpoint, additional_timesteps, model='final', log_dir=Non
         sampler_state_restored=False, note=note, training_overrides=changes,
         reward_overrides=reward_changes, history=history)
     runner_settings = {key: training[key] for key in (
-        'rollout_steps', 'minibatch_steps', 'epochs', 'eval_interval', 'eval_episodes', 'eval_seed', 'checkpoint_interval')}
+        'rollout_steps', 'minibatch_steps', 'epochs', 'eval_interval', 'eval_episodes', 'eval_seed', 'checkpoint_interval', 'num_envs')}
     return train(additional_timesteps, str(log_dir or source['run_dir'].parent),
                  resume=source, **dict(runner_settings, **options))
 
@@ -583,7 +584,7 @@ def main():
     for command in (test, batch):
         command.add_argument('--output-dir', help='New output directory; existing reports are protected.')
         command.add_argument('--workers', type=int,
-                             help='Parallel CPU processes (default: up to 8); 1 runs serially.')
+                             help='Parallel CPU processes (default: up to 32 on Linux, 8 elsewhere); 1 runs serially.')
         command.add_argument('--reuse-report', help='Reuse complete models from a matching report into a NEW output directory.')
     test.add_argument('--artifacts', action='store_true', help='Export the legacy five-scenario MP4/PNG/CSV suite.')
     test.add_argument('--animation-fps', type=int)
@@ -593,7 +594,9 @@ def main():
     resume.add_argument('--log-dir', help='Parent of new run; defaults to source run parent.')
     resume.add_argument('--note', default='', help='Free-text remark saved in config.json.')
     resume.add_argument('--seed', type=int)
-    resume.add_argument('--test-workers', type=int, help='Post-training evaluation processes (default: up to 8).')
+    resume.add_argument('--num-envs', type=int, help='Parallel training environments (default: inherited, or 1).')
+    resume.add_argument('--device', choices=['cpu', 'gpu'], default='cpu', help='Learner device; default cpu.')
+    resume.add_argument('--test-workers', type=int, help='Post-training evaluation processes (default: up to 32 on Linux, 8 elsewhere).')
     resume.add_argument('--test-interval', type=int,
                         help='Post-training candidate spacing in NEW training steps; inherited by default, '
                              '0 tests all models. Always include earliest/latest checkpoints.')

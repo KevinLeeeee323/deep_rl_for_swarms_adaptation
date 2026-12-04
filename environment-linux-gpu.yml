@@ -1,0 +1,11 @@
+# NVIDIA_TENSORRT_DISABLE_INTERNAL_PIP=1 conda env create --prefix ./.venv-gpu --file environment-linux-gpu.yml
+channels:
+  - defaults
+dependencies:
+  - python=3.8.20
+  - pip=24.0
+  - setuptools=65.6.3
+  - wheel=0.38.4
+  - pip:
+      - --extra-index-url https://pypi.nvidia.com
+      - -r requirements-linux-gpu.lock.txt

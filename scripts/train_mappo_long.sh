@@ -27,7 +27,7 @@ command=("$python_executable" -u -m deep_rl_for_swarms.run_multiagent_mappo
     --capture-bonus 1 --replay-mode none
     --eval-interval 100000 --eval-episodes 20 --eval-seed 10000
     --checkpoint-interval 50000 --test-interval 200000
-    --test-episodes 200 --test-seed 30000 --test-workers 8 --log-dir runs
+    --test-episodes 200 --test-seed 30000 --log-dir runs
     "${arguments[@]}")
 printf 'Command: '
 printf '%q ' "${command[@]}"

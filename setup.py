@@ -6,14 +6,18 @@ import sys
 def platform_requirements(legacy):
     """Keep legacy Windows dependencies; use the tested MAPPO set on Linux."""
     if sys.platform.startswith('linux'):
-        lines = Path(__file__).with_name('requirements-linux.txt').read_text().splitlines()
-        return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith('#')]
+        requirements = []
+        for filename, version in [('requirements-linux.txt', '3.7'), ('requirements-linux-gpu.txt', '3.8')]:
+            lines = Path(__file__).with_name(filename).read_text().splitlines()
+            requirements.extend('{}; python_version == "{}"'.format(line.strip(), version)
+                                for line in lines if line.strip() and not line.lstrip().startswith(('#', '--')))
+        return requirements
     return legacy
 
 setup(
     name='deep_rl_for_swarms',
     version='0.1.0',
-    python_requires='>=3.7,<3.8' if sys.platform.startswith('linux') else '>=3.6',
+    python_requires='>=3.7,<3.9' if sys.platform.startswith('linux') else '>=3.6',
     packages=[package for package in find_packages()
               if package.startswith('deep_rl_for_swarms')],
     url='',
