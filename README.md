@@ -14,6 +14,58 @@ https://github.com/openai/multiagent-particle-envs/
 不包含工具执行过程、终端输出和内部推理，不是原始会话文件的完整导出。
 实验沿革和结果仍见 [`TrainingLog.md`](TrainingLog.md)。
 
+### 2026-12-10：迁入 hdy_lzc / RTX 4090 D
+
+当前目录由 `3090:/home/hdy/deep_rl_for_swarms_adaptation` 迁入
+`/home/lzc/deep_rl_for_swarms_adaptation`。下文 2026-12-03/04 的 Linux 验证与性能数据
+是在 3090 上测得，不能视为这台 4090 D 的性能。
+
+已用 `conda-pack --dest-prefix` 迁入并修正两套环境的绝对路径，重新安装本地可编辑包：
+CPU 使用 `.venv/bin/python`（Python 3.7.16 / TensorFlow 1.15.5），GPU 使用
+`.venv-gpu/bin/python`（Python 3.8.20 / NVIDIA TensorFlow 1.15.5+nv22.12）。
+直接使用这些入口即可，不依赖本机安装 Conda。两套环境的 `pip check` 均通过，
+各通过 62 项 MAPPO 测试；测试套件按设计使用 CPU，另在真实 GPU 上完成双环境
+16 步续训、41 个模型/Adam 变量的初始恢复核对及双进程、2 场景评测。
+这只是运行验证，未重测历史模型排名，未启动长期训练。
+结果见 [`docs/verification/local-migration-20261210.json`](docs/verification/local-migration-20261210.json)。
+
+3090 的 23 份 Codex 会话记录（含主聊天、归档、附属对话及审查记录）已合并到
+本机 `~/.codex`，工具记录与历史消息保留，运行目录已修正。
+本机副本使用独立聊天 ID，原聊天仍保留在 3090；新旧 ID 对照见
+`logs/migration-3090-20261210/chat-id-map.json`。
+主聊天入口为[创建 Linux 适配分支](codex://threads/01a2603d-13d9-7c23-85a9-1983af1fe5a7)、
+[规划提升捕获成功率](codex://threads/01a2603d-13d9-7a9f-9ecc-0559a131dba4)、
+[和ldj的结果对比](codex://threads/01a2603d-13d9-7636-b9e6-d63ff842fd92)、
+[修复 NVIDIA 驱动通信故障](codex://threads/01a2603d-13d9-76bf-bc73-3cc174b50b07)。
+已验证本机历史列表和消息读取；App 的项目分组未自动绑定，入口不影响本机记录读取。
+当前聊天与登录配置保留；源端未发送草稿/队列只备份，不在本机激活。
+原始备份、本机导入前备份与本次日志均在 `logs/migration-3090-20261210/`，被 Git 忽略。
+
+原消融实验套件保持原样，本机续跑副本位于
+`runs/update_ablation_migrated/20261208_090600_751456/`。
+副本已修正配置和报告中的路径，核对训练代码/起点指纹，并验证 A/B/C_seed1 的
+既有评测缓存可复用；这些结果仍来自 3090。
+D_seed1 的不完整 run 已保留到副本的 `_interrupted/D_seed1_from_3090/`。
+先预览续跑命令：
+
+```bash
+bash scripts/run_mappo_update_ablation.sh \
+  --resume runs/update_ablation_migrated/20261208_090600_751456 \
+  --evaluation-workers 8 --dry-run
+```
+
+确认需要正式运行时去掉 `--dry-run`。编排会复用已完成的 A/B/C_seed1，
+从共同起点 1954720 重跑 D_seed1，随后完成剩余训练种子，共剩 9 个 run。
+它不会接着 D_seed1 的部分采样状态继续。
+
+迁移前两台机器都处于 `91c0d07`，GitHub 的 `origin/codex/mappo-linux` 为 `20f19fa`，
+没有双方独有提交或合并冲突。两边已设置仓库级 `pull.ff=only`、`fetch.prune=true`、
+`push.default=simple`。本机后续开发使用 `codex/mappo-linux-hdy-lzc`，
+3090 保留 `codex/mappo-linux`，避免同名分支各自提交后分叉；本次没有推送到 GitHub。
+本机新增 `server-3090` remote，可用 `git fetch server-3090` 获取服务器提交。
+两边同时开发时使用各自的 `codex/` 分支，通过共同远端合并；
+同步已有分支先 `git fetch`，再 `git pull --ff-only`，不要用 rsync 覆盖 `.git`。
+
 ### 安装与启动
 
 支持 Linux x86_64、Python 3.7.16、TensorFlow 1.15.5 的 CPU 运行。

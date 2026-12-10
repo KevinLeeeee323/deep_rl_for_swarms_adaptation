@@ -1,0 +1,152 @@
+{
+  "verified_on": "2026-12-10",
+  "timezone": "Asia/Shanghai",
+  "source": {
+    "host": "3090",
+    "repository": "/home/hdy/deep_rl_for_swarms_adaptation",
+    "commit": "91c0d07fa21f629e2e51bcbca4d18cc77f1df8aa"
+  },
+  "target": {
+    "ssh_alias": "hdy_lzc",
+    "hostname": "gxl",
+    "repository": "/home/lzc/deep_rl_for_swarms_adaptation",
+    "gpu": "NVIDIA GeForce RTX 4090 D",
+    "driver": "550.107.02",
+    "cuda_compute_capability": "8.9",
+    "branch": "codex/mappo-linux-hdy-lzc"
+  },
+  "environments": {
+    "cpu": {
+      "prefix": ".venv",
+      "python": "3.7.16",
+      "tensorflow": "1.15.5",
+      "pip_check": "passed",
+      "tests": 62,
+      "test_seconds": 30.687,
+      "tests_device": "cpu",
+      "log": "logs/migration-3090-20261210/tests-cpu.log"
+    },
+    "gpu": {
+      "prefix": ".venv-gpu",
+      "python": "3.8.20",
+      "tensorflow_distribution": "nvidia-tensorflow==1.15.5+nv22.12",
+      "pip_check": "passed",
+      "tests": 62,
+      "test_seconds": 28.95,
+      "tests_device": "cpu",
+      "log": "logs/migration-3090-20261210/tests-gpu-environment.log"
+    },
+    "installation": "conda-pack with fixed target prefixes, then pip install --no-deps -e .; no local Conda required"
+  },
+  "gpu_smoke": {
+    "run": "/home/lzc/deep_rl_for_swarms_adaptation/runs/linux_smoke/local_4090d_20261210/20261210_214914_486937_16steps",
+    "restored_variables": 41,
+    "additional_environment_steps": 16,
+    "device": "gpu",
+    "num_envs": 2,
+    "evaluation": "/home/lzc/deep_rl_for_swarms_adaptation/runs/linux_smoke/local_4090d_20261210/evaluation",
+    "episodes": 2,
+    "workers": 2,
+    "log": "logs/migration-3090-20261210/gpu-smoke.log",
+    "status": "passed",
+    "historical_checkpoint_weights_overwritten": false
+  },
+  "codex": {
+    "imported_session_records": 23,
+    "existing_session_records_preserved": 2,
+    "main_chats": 4,
+    "archived_chats": 1,
+    "attached_chats": 8,
+    "review_records": 10,
+    "turns": 64,
+    "items": 1190,
+    "destination": "/home/lzc/.codex",
+    "original_backup": "logs/migration-3090-20261210/codex-source",
+    "local_backup": "logs/migration-3090-20261210/codex-local-before-import",
+    "method": "Append disjoint thread IDs; relocate only execution cwd/sandbox paths and recompute history byte offsets; retain archived and attached relationships",
+    "validation": [
+      "Current-host chat listing and main/attached/archived history reads succeeded",
+      "Both SQLite integrity checks passed; no foreign-key errors",
+      "All original historical messages and tool outputs match source rollouts",
+      "After ID localization, main/attached/archived history reads and full SQLite checks passed; historical messages and tool outputs still match source"
+    ],
+    "source_drafts_and_queues": "Backed up only; not activated locally",
+    "source_config": "Backed up; local config and auth retained",
+    "credentials_copied": false,
+    "id_mapping": {
+      "01a23c3c-7f6a-7c70-80ed-7e68b36cd0ba": "01a2603d-13d9-7fe3-affa-b766006ed574",
+      "01a23c4b-6dcd-7d22-8438-0ef5ba5a9beb": "01a2603d-13d9-7c23-85a9-1983af1fe5a7",
+      "01a23c4d-6aca-7000-a552-31396debe551": "01a2603d-13d9-7a50-9e34-8c99c3510890",
+      "01a23c55-9d5b-7822-b5ba-6b3f08dc5676": "01a2603d-13d9-797c-89c7-b38d874cbd7e",
+      "01a23e97-e796-7972-ab55-45454c749a27": "01a2603d-13d9-733a-bbbe-80a7a4352598",
+      "01a23ea5-3635-7093-b446-a3f6e97d822d": "01a2603d-13d9-7a9f-9ecc-0559a131dba4",
+      "01a25316-f21e-7942-a1fe-4a898dafa03e": "01a2603d-13d9-7493-b44b-c613211c1736",
+      "01a25326-636b-7070-86fe-9edb76295053": "01a2603d-13d9-7178-99f9-cfe1b526b3b2",
+      "01a2532c-1540-7d53-af9a-53ee33690d0b": "01a2603d-13d9-7bc8-b19a-3c015441088e",
+      "01a25330-e06a-79b2-a2fb-12f746f09f72": "01a2603d-13d9-7132-9b80-f62afb6ddb41",
+      "01a25331-c923-7050-992a-c78b1930d23d": "01a2603d-13d9-7ffa-8cf9-7ae271dd42ec",
+      "01a25332-acb5-7481-8db0-4ec07c78bab9": "01a2603d-13d9-7f3e-a047-71ef9ce73b08",
+      "01a25333-7113-7552-b658-1062547866c1": "01a2603d-13d9-7399-aeb1-cb2bdd05fb2c",
+      "01a2533f-a1e8-73d0-ac3b-bd37cd095ac8": "01a2603d-13d9-7044-b6b4-8d0c882ea8a4",
+      "01a253f3-3e1c-7360-9a09-78f5d9f81461": "01a2603d-13d9-79d9-8076-7e1adc921f6e",
+      "01a25412-90b2-7523-80aa-dd8ce35789b2": "01a2603d-13d9-7fa8-894f-f41188fb80ce",
+      "01a25445-4a1c-79e3-8305-173af42394c4": "01a2603d-13d9-7c89-bb88-b3c38d73a582",
+      "01a2544a-f3b7-7b23-a87c-51c2406f30d2": "01a2603d-13d9-7eb5-9929-1fd6b48fbfc7",
+      "01a2546c-7ff0-79d0-9955-dc400bbc7c93": "01a2603d-13d9-7b5e-9e11-5b336d26f9d9",
+      "01a254ac-0130-77e2-8088-e37183dc13f9": "01a2603d-13d9-7636-b9e6-d63ff842fd92",
+      "01a254bd-2d65-7d22-b5cc-5a15eea89577": "01a2603d-13d9-7ca1-80cb-f603593c26fc",
+      "01a25543-82dd-79c2-870a-03bc14c0ab97": "01a2603d-13d9-76bf-bc73-3cc174b50b07",
+      "01a25543-e7e2-7941-baaa-910637d22056": "01a2603d-13d9-71f5-902b-8e47dac83959"
+    },
+    "desktop_project_grouping": "Distinct local IDs avoid the source project association. Current-host listing and reads work; the desktop saved-project grouping is not automatically assigned."
+  },
+  "historical_data": {
+    "checksum_audit": "Code and existing runs match 3090; editable package metadata is machine-local",
+    "original_suite_state_sha256": "6de1a916120ff6b5616d2d4a7bec1aaca057133a531680717500a1cfa55ff575",
+    "original_suite_modified": false,
+    "migrated_suite": {
+      "suite": "/home/lzc/deep_rl_for_swarms_adaptation/runs/update_ablation_migrated/20261208_090600_751456",
+      "rewritten_json_files": 28,
+      "rewritten_csv_files": 3,
+      "preserved_partial_runs": [
+        "/home/lzc/deep_rl_for_swarms_adaptation/runs/update_ablation_migrated/20261208_090600_751456/_interrupted/D_seed1_from_3090/20261208_164132_738880_500000steps"
+      ],
+      "completed_cache_checks": [
+        "A_seed1",
+        "B_seed1",
+        "C_seed1"
+      ],
+      "signatures": {
+        "code": "b6ccd933f02fa42487b276168c6f572acad35274acb358cbde2193a954b4dd73",
+        "source": "31d655c801b8291852c509411f8cc68ad7a25ccaf7d2c2ca946748b8150a1733"
+      },
+      "formal_training_started": false
+    },
+    "formal_training_started": false,
+    "historical_scores_remeasured": false
+  },
+  "git": {
+    "source_and_target_at_import": "91c0d07fa21f629e2e51bcbca4d18cc77f1df8aa",
+    "origin_mappo_linux_at_import": "20f19fa6a8077c7a3f81239bcd8abde17d245d7d",
+    "peer_ahead_behind": [
+      0,
+      0
+    ],
+    "merge_conflicts": false,
+    "target_branch": "codex/mappo-linux-hdy-lzc",
+    "source_branch": "codex/mappo-linux",
+    "peer_remote": "server-3090",
+    "peer_url": "ssh://3090/home/hdy/deep_rl_for_swarms_adaptation",
+    "repository_config_on_both": {
+      "pull.ff": "only",
+      "fetch.prune": "true",
+      "push.default": "simple"
+    },
+    "github_push_performed": false
+  },
+  "limitations": [
+    "No long training or historical ranking rerun",
+    "TRPO/MPI toolchain remains outside MAPPO verification",
+    "Imported chats are readable on hdy_lzc; desktop project grouping is not automatically assigned. README links identify the local copies."
+  ]
+}
