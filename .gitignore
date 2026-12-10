@@ -111,3 +111,6 @@ venv.bak/
 logs/
 runs/
 .vscode/
+
+# Local coursework material and transferable experiment bundles
+/tmp_files/

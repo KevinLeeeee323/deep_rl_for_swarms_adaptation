@@ -17,6 +17,8 @@ from deep_rl_for_swarms.mappo_replay import (
     RecentRolloutReplay, RolloutBatch, replay_minibatches, validate_replay)
 
 from deep_rl_for_swarms.mappo_sampling import global_state as _global_state, trajectory_advantages
+from deep_rl_for_swarms.mappo_value_normalization import (
+    ValueNormalizer, clipped_gradients, restore_training_checkpoint, validate_update_options)
 
 
 def _advantages(rewards, values, dones, bootstrap, gamma, lam):
@@ -72,7 +74,9 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
           resume_checkpoint=None, initial_timesteps=0, checkpoint_interval=50_000,
           learning_rate_schedule='constant', min_learning_rate=0.0,
           replay_mode='none', replay_max_batches=2, replay_max_divergence=0.1,
-          entropy_coef_schedule='constant', min_entropy_coef=0.0, num_envs=1, sampler=None):
+          entropy_coef_schedule='constant', min_entropy_coef=0.0, num_envs=1, sampler=None,
+          gradient_clipping='joint', value_normalization='none'):
+    validate_update_options(gradient_clipping, value_normalization)
     validate_learning_rate(learning_rate, learning_rate_schedule, min_learning_rate)
     validate_entropy_coef(entropy_coef, entropy_coef_schedule, min_entropy_coef)
     validate_replay(replay_mode, replay_max_batches, replay_max_divergence)
@@ -103,6 +107,14 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
         hidden = tf.layers.dense(state_input, 64, activation=tf.nn.relu)
         values = tf.layers.dense(hidden, 1)[:, 0]
 
+    normalizer = None
+    normalized_values = values
+    if value_normalization == 'popart':
+        variables = {v.op.name: v for v in tf.trainable_variables()}
+        normalizer = ValueNormalizer(variables['central_critic/dense_1/kernel'],
+                                     variables['central_critic/dense_1/bias'])
+        values = normalizer.denormalize(normalized_values)
+
     sample = policy.pd.sample()
     action_mode = policy.pd.mode()
     sample_logp = -policy.pd.neglogp(sample)
@@ -112,23 +124,35 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
     policy_loss = -tf.reduce_mean(tf.minimum(ratio * advantages_input,
                                              clipped_ratio * advantages_input))
     entropy = tf.reduce_mean(policy.pd.entropy())
-    value_loss = tf.reduce_mean(tf.square(values - targets))
+    if normalizer:
+        value_loss = tf.reduce_mean(tf.square(normalized_values - normalizer.normalize(targets)))
+    else:
+        value_loss = tf.reduce_mean(tf.square(values - targets))
     # A placeholder changes no checkpoint variables or Adam slot names.
     entropy_coef_input = tf.placeholder(tf.float32, shape=(), name='entropy_coef')
     loss = policy_loss - entropy_coef_input * entropy + 0.5 * value_loss
     trainable = tf.get_collection(tf.GraphKeys.TRAINABLE_VARIABLES, policy.scope + '/pol/')
-    trainable += tf.get_collection(tf.GraphKeys.TRAINABLE_VARIABLES, 'central_critic/')
+    actor_count = len(trainable)
+    critic_variables = tf.get_collection(tf.GraphKeys.TRAINABLE_VARIABLES, 'central_critic/')
+    trainable += critic_variables
     # A fed scalar adds no checkpoint variables, preserving old Adam/weight IO.
     learning_rate_input = tf.placeholder(tf.float32, shape=(), name='learning_rate')
     optimizer = tf.train.AdamOptimizer(learning_rate_input)
     gradients = tf.gradients(loss, trainable)
-    gradients, _ = tf.clip_by_global_norm(gradients, 0.5)
+    raw_gradients = gradients
+    gradients = clipped_gradients(gradients, actor_count, gradient_clipping)
     update = optimizer.apply_gradients(zip(gradients, trainable))
+    gradient_diagnostics = [tf.global_norm(raw_gradients[:actor_count]),
+                            tf.global_norm(raw_gradients[actor_count:]),
+                            tf.global_norm(gradients[:actor_count]),
+                            tf.global_norm(gradients[actor_count:])]
+    if normalizer:
+        normalizer.bind_optimizer(critic_variables, optimizer)
     saver = tf.train.Saver(max_to_keep=None, save_relative_paths=True)
     session.run(tf.global_variables_initializer())
     if resume_checkpoint is not None:
         # Restore the centralized critic and Adam slots as well as the actor.
-        saver.restore(session, resume_checkpoint)
+        restore_training_checkpoint(session, resume_checkpoint, normalizer)
 
     # Replay is intentionally not part of checkpoints: each continuation collects
     # fresh data under its own reward/settings, never mixing prior reward regimes.
@@ -208,6 +232,7 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
                                                 env_ids, gamma, lam)
             observations = sampler.observations[0]
         returns = advantages + old_values
+        normalization_metrics = (normalizer.update(session, returns) if normalizer else (0., 1., 0.))
         # Keep the newly collected rollout separate from optional replay. Reading
         # these tensors after training consumes no policy samples or RNG state.
         diagnostic_rollout = (obs, states, actions, logp, old_values, returns)
@@ -220,10 +245,12 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
                 pooled.advantages, pooled.returns)
         advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
         losses = []
+        gradient_metrics = []
+        before_parameters = session.run(trainable)
         for _ in range(epochs):
             for batch in replay_minibatches(len(returns), count, minibatch_steps):
-                _, actor_loss, critic_loss, batch_entropy = session.run(
-                    [update, policy_loss, value_loss, entropy],
+                _, actor_loss, critic_loss, batch_entropy, norms = session.run(
+                    [update, policy_loss, value_loss, entropy, gradient_diagnostics],
                     {obs_input: np.vstack(obs[batch]),
                      state_input: states[batch],
                      actions_input: np.vstack(actions[batch]),
@@ -232,6 +259,7 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
                      targets: returns[batch], learning_rate_input: current_learning_rate,
                      entropy_coef_input: current_entropy_coef})
                 losses.append((actor_loss, critic_loss, batch_entropy))
+                gradient_metrics.append(norms)
         actor_loss, critic_loss, mean_entropy = np.mean(losses, axis=0)
         current_obs, current_states, current_actions, behavior_logp, before_values, targets_now = diagnostic_rollout
         updated_logp, updated_values = [], []
@@ -246,6 +274,7 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
         diagnostics = policy_update_metrics(
             behavior_logp.ravel(), np.concatenate(updated_logp), targets_now,
             before_values, np.concatenate(updated_values), clip)
+        diagnostics['RawValueMSE'] = float(np.mean(np.square(np.concatenate(updated_values) - targets_now)))
         logger.record_tabular('TimestepsSoFar', initial_timesteps + start + count)
         logger.record_tabular('TimestepsThisRun', start + count)
         logger.record_tabular('EpisodesThisIter', len(completed_returns))
@@ -254,6 +283,16 @@ def learn(env, session, num_timesteps, checkpoint_dir, rollout_steps=2048,
         logger.record_tabular('PolicyLoss', actor_loss)
         logger.record_tabular('ValueLoss', critic_loss)
         logger.record_tabular('Entropy', mean_entropy)
+        for index, name in enumerate(('ActorGradNorm', 'CriticGradNorm',
+                                      'ActorClippedGradNorm', 'CriticClippedGradNorm')):
+            logger.record_tabular(name, float(np.mean(np.asarray(gradient_metrics)[:, index])))
+        after_parameters = session.run(trainable)
+        for name, begin, end in [('ActorParameterDelta', 0, actor_count),
+                                 ('CriticParameterDelta', actor_count, len(trainable))]:
+            logger.record_tabular(name, float(np.sqrt(sum(np.sum(np.square(a - b))
+                for a, b in zip(after_parameters[begin:end], before_parameters[begin:end])))))
+        for name, value in zip(('ValueTargetMean', 'ValueTargetStd', 'ValueTargetCount'), normalization_metrics):
+            logger.record_tabular(name, value)
         for name, value in diagnostics.items():
             logger.record_tabular(name, value)
         logger.record_tabular('LearningRate', current_learning_rate)

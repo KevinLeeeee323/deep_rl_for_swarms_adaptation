@@ -824,3 +824,93 @@ Windows 下辅助命令会临时补充旧 SciPy wheel 的 DLL 搜索目录，不
 ```powershell
 .\.venv\python.exe -m unittest discover -s tests -p "test_mappo*.py"
 ```
+
+## Linux GPU 更新方式 2×2 对照
+
+入口为 `scripts/run_mappo_update_ablation.sh`。默认从 Windows 历史 +10 候选
+`runs/capture_bonus_experiments/bonus_10/20261203_165021_661933_500000steps/1954720`
+恢复相同的 actor、critic 和 Adam。四组与三个续训随机种子共 12 个 run，顺序执行：
+
+| 组别 | 梯度裁剪 | 价值归一化 |
+|---|---|---|
+| A | actor/critic 共同裁剪 | 无 |
+| B | actor/critic 分别裁剪 | 无 |
+| C | 分别裁剪 | PopArt 输出保持归一化 |
+| D | 共同裁剪 | PopArt 输出保持归一化 |
+
+统一使用 `.venv-gpu`、一张 GPU、8 个同步 CPU 环境，各追加 500000 环境步，
+终点为各自 run 的 `2454720`。种子为 1、2、3，属于同一已训练检查点的续训重复，
+不是三个从头初始化的独立训练。保持 rollout/minibatch/epochs=`2048/64/5`、
+gamma/lambda=`0.99/0.98`、PPO clip=`0.2`、奖金 10、熵系数固定 0.001、关闭 replay。
+2048 是所有环境的合计，完整 rollout 每环境采集 256 步。学习率在每次续训的
+50 万步预算内重新按余弦从 `5e-5` 下降到 `1e-5`，四组调度一致。
+
+```bash
+# 仅打印 12 条命令，不创建正式 run。
+bash scripts/run_mappo_update_ablation.sh --dry-run
+
+# 正式执行；学习器统一使用 GPU 0，场景评测使用最多 32 个 CPU 进程。
+CUDA_VISIBLE_DEVICES=0 bash scripts/run_mappo_update_ablation.sh
+
+# 已完成的训练和评测可复用；必须使用同一 Python、可见 GPU、源权重和训练代码。
+CUDA_VISIBLE_DEVICES=0 bash scripts/run_mappo_update_ablation.sh \
+  --resume runs/update_ablation/<套件时间戳>
+```
+
+运行前检查 GPU 可用性，失败时不自动切换到 CPU。若确实要做 CPU 实验，整套统一使用
+`bash scripts/run_mappo_update_ablation.sh --device cpu`，仍使用同一 `.venv-gpu` 依赖环境。
+`--groups A B`、`--seeds 1` 可在新套件中缩小范围；`--steps` 可修改统一追加预算。
+恢复套件时以 `state.json` 中记录的配置为准，不接受临时更换因素。
+
+每 5 万步保留检查点并用固定 20 场景监控。每个 run 训练完成后，全部已保存模型在
+seed `30000–30199` 的 200 场景上筛选 `selected`；固定终点 `final` 和该 `selected`
+都在相同 seed `40000–40999` 的 1000 场景上评测，并保存逐场景成败。两别名指向同一
+检查点时只评测一次，`model_roles.json` 记录两者引用的结果。套件也复评共同起点。
+`selected` 的选择仍只依据 200 场景，1000 场景用于最终比较，不反向重选别名。
+200/1000 场景都用于验证与比较，不充当未见过的最终测试集。
+
+输出位于 `runs/update_ablation/<时间戳>/`：
+
+- `state.json`：输入、代码/源模型指纹和各阶段状态。
+- `reports/final_1000.csv`：12 个固定终点模型的指标。
+- `reports/selected_1000.csv`：各 run 的 selected 在 1000 场景上的主比较表，含检查点步数。
+- `reports/model_comparison_1000.csv`：final/selected 两种角色的合并表，含步数与权重路径。
+- `reports/group_summary_1000.csv`、`reports/group_summary_selected_1000.csv`：分别汇总 final、selected 的跨续训种子均值、样本标准差及范围。
+- `reports/paired_1000.csv`、`reports/paired_selected_1000.csv`：分别给出 final、selected 的逐种子 B−A、D−A、C−B、C−D、C−A 配对成败变化。
+- `reports/<组别_seed>/scenarios.csv`：1000 场景的逐场景记录。
+- `reports/<组别_seed>/selected_1000/`：selected 与 final 不同时的 1000 场景结果。
+- `reports/<组别_seed>/model_roles.json`：final/selected 的步数、路径、指标及是否共用结果。
+- 每个 run 的 `test/validation_200_seed30000/`：检查点筛选及 `selected` 别名。
+
+只补齐已完成训练的 final/selected 评测，不启动训练，可执行：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 bash scripts/run_mappo_update_ablation.sh \
+  --resume runs/update_ablation/<套件时间戳> --backfill-completed --evaluation-workers 8
+```
+
+该模式只使用 CPU 评测，跳过未完成组，保留原套件的中断状态。已有 final 结果直接复用。
+`--evaluation-workers` 只修改评测进程数，可在恢复时覆盖，不改变任何训练设置。
+恢复仍严格检查代码和源模型指纹；旧套件的评测脚本更新必须先验证训练文件和训练命令
+未变化，再备份、迁移指纹，不能直接清除检查来接受不明代码变化。本机
+`20261208_090600_751456` 套件已按此方式迁移，原模型和训练配置保留。
+
+训练子进程日志位于 `logs/update_ablation_<套件时间戳>_<组别_seed>.log`。
+中断后的完整训练可直接复用，未完成的评测可补齐。若训练中途被打断，当前采样器
+没有随机流断点恢复；入口会停止并要求先保留、移走该未完成 run，再从共同起点重跑此组，
+避免静默增加预算或把不同训练过程混为同一个 run。
+
+单独续训也支持 `--gradient-clipping joint|separate` 和
+`--value-normalization none|popart`；默认继承配置，旧 run 默认为 `joint/none`。
+四组均使用一个 Adam、相同学习率与 0.5 的裁剪上限；B 仅改变梯度裁剪分组。
+归一化每轮只读取新 rollout 的原始 GAE targets，累计运行均值/方差，在整轮 PPO 内冻结；
+归一化前后的 raw V 通过仿射转换 critic 输出层保持一致，计算 GAE 时使用还原后的 raw V。
+critic 的 Adam 一阶/二阶矩随坐标变化转换；actor 和其 Adam 状态不做此转换。
+统计量和优化器状态随检查点保存，后续续训继续恢复，标准差下限为 0.01。
+不能直接对归一化检查点关闭归一化，入口会报错，防止把归一化输出当成原始价值。
+
+新增日志包括 actor/critic 裁剪前后梯度范数、实际参数变化、价值目标运行统计与
+`RawValueMSE`。梯度范数是各次 minibatch 更新的均值，critic 包含 loss 系数 0.5；
+参数变化覆盖整轮优化器更新，不包含 PopArt 坐标转换。C/D 的 `ValueLoss` 使用归一化尺度，
+不能与 A/B 的该值直接横向比较；使用 raw 尺度的 `RawValueMSE`、ExplainedVariance、KL
+及捕获率共同判断。原来的 A 更新路径保留，已用短训练验证所有模型和 Adam 变量逐项一致。

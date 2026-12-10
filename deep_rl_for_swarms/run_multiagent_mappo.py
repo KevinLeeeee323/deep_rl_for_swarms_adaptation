@@ -17,7 +17,8 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
           learning_rate=3e-4, learning_rate_schedule='constant', min_learning_rate=0.0,
           replay_mode='none', replay_max_batches=2, replay_max_divergence=0.1,
           entropy_coef=0.01, test_interval=0,
-          entropy_coef_schedule='constant', min_entropy_coef=0.0, num_envs=1, device='cpu'):
+          entropy_coef_schedule='constant', min_entropy_coef=0.0, num_envs=1, device='cpu',
+          gradient_clipping='joint', value_normalization='none'):
     from deep_rl_for_swarms.mappo_eval_pool import evaluation_workers
     from deep_rl_for_swarms.mappo_tools import reward_settings, validate_test_interval
     from deep_rl_for_swarms.mappo_schedules import validate_entropy_coef, validate_learning_rate
@@ -41,6 +42,7 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
     from deep_rl_for_swarms.common import tf_util as U
     from deep_rl_for_swarms.ma_envs.envs.point_envs.pursuit_evasion import PursuitEvasionEnv
     from deep_rl_for_swarms.rl_algo import mappo
+    mappo.validate_update_options(gradient_clipping, value_normalization)
 
     np.random.seed(seed)
     timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
@@ -79,7 +81,8 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
                                   min_entropy_coef=min_entropy_coef,
                                   min_learning_rate=min_learning_rate,
                                   replay_mode=replay_mode, replay_max_batches=replay_max_batches,
-                                  replay_max_divergence=replay_max_divergence, num_envs=num_envs)
+                                  replay_max_divergence=replay_max_divergence, num_envs=num_envs,
+                                  gradient_clipping=gradient_clipping, value_normalization=value_normalization)
         if resume is not None:
             algorithm_settings.update(resume['training'])
         planned_updates = (num_timesteps + rollout_steps - 1) // rollout_steps
@@ -133,6 +136,17 @@ def train(num_timesteps, log_dir, seed=0, rollout_steps=2048, minibatch_steps=64
                         'value_loss_coefficient': 0.5,
                         'advantage_normalization_epsilon': 1e-8},
             'optimizer': {'name': 'Adam', 'beta1': 0.9, 'beta2': 0.999, 'epsilon': 1e-8},
+            'update_runtime': {
+                'gradient_clipping': algorithm_settings['gradient_clipping'],
+                'gradient_clip_norm': 0.5,
+                'optimizer': 'one Adam; per-parameter slots; same learning rate',
+                'value_normalization': algorithm_settings['value_normalization'],
+                'statistics': 'cumulative Welford moments on fresh raw GAE targets; once per rollout',
+                'normalization_std_floor': 0.01,
+                'output_preservation': 'affine critic head conversion; raw V unchanged at statistics updates',
+                'adam_moments': 'rescale critic slots with normalized-loss gradient coordinates',
+                'gae_values': 'denormalized raw reward units',
+                'critic_parameter_delta': 'optimizer-only; excludes normalization coordinate conversion'},
             'sampling_runtime': {
                 'num_envs': num_envs, 'backend': 'spawn_processes' if num_envs > 1 else 'serial',
                 'rollout_steps_scope': 'total environment transitions across all environments',
@@ -215,6 +229,8 @@ def main():
                         help='Parallel CPU environments; rollout-steps is the combined step budget (default: 1).')
     parser.add_argument('--device', choices=['cpu', 'gpu'], default='cpu',
                         help='TensorFlow learner device; GPU requires the separate NVIDIA TF1 environment.')
+    parser.add_argument('--gradient-clipping', choices=['joint', 'separate'], default='joint')
+    parser.add_argument('--value-normalization', choices=['none', 'popart'], default='none')
     parser.add_argument('--eval-interval', type=int, default=50_000,
                         help='Training steps between evaluations, rounded up to an update boundary.')
     parser.add_argument('--eval-episodes', type=int, default=20)

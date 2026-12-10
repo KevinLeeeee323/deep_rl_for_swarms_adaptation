@@ -77,7 +77,8 @@ class SchedulePipelineTests(unittest.TestCase):
         def observed_run(session, fetches, feed_dict=None, **kwargs):
             # Read the scalar wired into TF1's real Adam apply op, independently
             # of the CSV logging. Each minibatch update must receive that rate.
-            if isinstance(fetches, list) and len(fetches) == 4 and feed_dict is not None:
+            if isinstance(fetches, list) and feed_dict is not None and any(
+                    getattr(key, 'name', '') == 'learning_rate:0' for key in feed_dict):
                 adam_ops = [op for op in session.graph.get_operations()
                             if op.type in ('ApplyAdam', 'ResourceApplyAdam')]
                 if adam_ops:

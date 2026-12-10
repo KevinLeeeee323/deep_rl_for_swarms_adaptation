@@ -21,7 +21,8 @@ TRAINING_KEYS = ('rollout_steps', 'minibatch_steps', 'epochs', 'gamma', 'lam',
                  'eval_episodes', 'eval_seed', 'checkpoint_interval',
                  'learning_rate_schedule', 'min_learning_rate',
                  'replay_mode', 'replay_max_batches', 'replay_max_divergence',
-                 'entropy_coef_schedule', 'min_entropy_coef', 'num_envs')
+                 'entropy_coef_schedule', 'min_entropy_coef', 'num_envs',
+                 'gradient_clipping', 'value_normalization')
 
 
 @contextmanager
@@ -207,6 +208,8 @@ def resume_training(checkpoint, additional_timesteps, model='final', log_dir=Non
     training.setdefault('entropy_coef_schedule', 'constant')
     training.setdefault('min_entropy_coef', 0.0)
     training.setdefault('num_envs', 1)
+    training.setdefault('gradient_clipping', 'joint')
+    training.setdefault('value_normalization', 'none')
     training.setdefault('replay_mode', 'none')
     training.setdefault('replay_max_batches', 2)
     training.setdefault('replay_max_divergence', 0.1)
@@ -232,6 +235,10 @@ def resume_training(checkpoint, additional_timesteps, model='final', log_dir=Non
     for key in ('gamma', 'lam'):
         if not 0 <= training[key] <= 1:
             raise ValueError('{} must be between zero and one.'.format(key))
+    from deep_rl_for_swarms.mappo_value_normalization import validate_update_options
+    validate_update_options(training['gradient_clipping'], training['value_normalization'])
+    if config['training'].get('value_normalization', 'none') != 'none' and training['value_normalization'] == 'none':
+        raise ValueError('Cannot disable value normalization on a normalized checkpoint.')
     from deep_rl_for_swarms.mappo_schedules import validate_entropy_coef, validate_learning_rate
     validate_learning_rate(training['learning_rate'], training['learning_rate_schedule'],
                            training['min_learning_rate'])
@@ -596,6 +603,8 @@ def main():
     resume.add_argument('--seed', type=int)
     resume.add_argument('--num-envs', type=int, help='Parallel training environments (default: inherited, or 1).')
     resume.add_argument('--device', choices=['cpu', 'gpu'], default='cpu', help='Learner device; default cpu.')
+    resume.add_argument('--gradient-clipping', choices=['joint', 'separate'])
+    resume.add_argument('--value-normalization', choices=['none', 'popart'])
     resume.add_argument('--test-workers', type=int, help='Post-training evaluation processes (default: up to 32 on Linux, 8 elsewhere).')
     resume.add_argument('--test-interval', type=int,
                         help='Post-training candidate spacing in NEW training steps; inherited by default, '
